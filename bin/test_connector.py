@@ -1,0 +1,176 @@
+"""Self-consistency tests. They prove the decoder matches *my reading* of the doc and that the
+pipeline works end to end. They do NOT prove the game's real packets decode correctly."""
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+
+os.environ["MT_PORT"] = "33377"
+
+import protocol
+import simulate
+import store as S
+
+
+def test_roundtrip():
+    pkt = simulate.make_packet(1.5, 90)
+    assert len(pkt) == 858, len(pkt)
+    p = protocol.decode(pkt)
+    assert p["version"] == (1, 2) and p["vehicle_key"] == "sim_coupe"
+    assert len(p["wheels"]) == 4 and p["trailer_count"] == 0
+    assert p["wheels"][0]["local_forward_m"] > 0
+    # v1.1 truncation (849 bytes) must still decode; header payload_size must match
+    v11 = bytearray(pkt[:849])
+    v11[5], v11[6], v11[7] = 1, 841 & 255, 841 >> 8
+    assert "trailer_count" not in protocol.decode(bytes(v11))
+    for bad in (b"", b"XXXX" + pkt[4:], pkt[:-1], b"MTTM" + bytes([2]) + pkt[5:]):
+        try:
+            protocol.decode(bad)
+            raise SystemExit("should have rejected")
+        except protocol.DecodeError:
+            pass
+
+
+def feed(st, seconds, rear_slip=1.0, t_off=0.0):
+    t = t_off
+    f = 0
+    while t < t_off + seconds:
+        st.ingest(simulate.make_packet(t, f, rear_slip))
+        t += 1 / 60
+        f += 1
+
+
+def test_analysis():
+    st = S.Store(history_s=600)
+    feed(st, 45)
+    data, run = st.select(seconds=40)
+    a = S.analyze(data, run)
+    assert a["wheels"]["per_wheel"]["FL"]["tire_c"]["max"] > 80
+    assert a["handling"]["tendency_heuristic"] == "roughly balanced", a["handling"]
+    assert a["engine"]["peak_power"]["rpm"] in range(4500, 6500), a["engine"]["peak_power"]
+    assert a["engine"]["upshifts"]["count"] > 0
+    assert len(st.laps) >= 1 and abs(st.laps[0]["time_s"] - 20) < 0.5, st.laps
+    # A/B: more rear slip must read as oversteer-ish and show in the diff
+    run_b = st.mark_run("loose rear", "test")
+    feed(st, 45, rear_slip=1.6, t_off=45.0)
+    db, rb = st.select(run=run_b)
+    b = S.analyze(db, rb)
+    assert "oversteer" in b["handling"]["tendency_heuristic"], b["handling"]
+    d = S.diff(S.analyze(*st.select(run=1)), b)
+    assert "handling.rear_over_front_slip" in d, list(d)[:10]
+    print("analysis ok:", b["handling"]["tendency_heuristic"],
+          "| peak power", a["engine"]["peak_power"])
+
+
+def test_pause_and_silence():
+    st = S.Store(history_s=60)
+    feed(st, 2)
+    n = len(st.samples)
+    import protocol as P
+    p = P.decode(simulate.make_packet(3.0, 1))
+    p["flags"] |= 0x01
+    st.ingest(P.encode_v12(p))
+    assert st.paused and len(st.samples) == n, "paused samples must not be stored"
+    time.sleep(2.1)
+    assert st.status()["receiving"] is False
+
+
+def test_udp_and_mcp():
+    import server  # starts the UDP receiver on MT_PORT
+    claude = S.Store()                         # the app's "Open Claude": packets forwarded to Claude's own connector
+    S.Receiver(claude, port=33379).start()
+    server.store.receiver.forward = ("127.0.0.1", 33379)
+    threading.Thread(target=lambda: subprocess.run(
+        [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "simulate.py"), "--port", "33377", "--seconds", "4"]), daemon=True).start()
+    time.sleep(5)
+    s = server.status()
+    assert s["receiving"] is False or s["packets_ok"] > 100  # stream may just have ended
+    assert s["packets_ok"] > 100 and s["packets_rejected"] == 0, s
+    snap = server.live_snapshot()
+    assert "FL" in snap["wheels"] and snap["vehicle"] == "Sim Coupe", snap
+    full = server.all_telemetry()
+    assert full["enum_names"]["race_source"] == "event race", full["enum_names"]
+    assert "vehicle_present" in full["flag_names"] and "ignition_on" in full["flag2_names"]
+    assert full["wheels"][0]["label"] == "FL" and full["wheels"][0]["surface_name"] == "asphalt"
+    assert full["version"] == "1.2" and isinstance(full["timestamp_us"], str)
+    json.dumps(full)
+    res = server.analyze(seconds=30)
+    assert "wheels" in res, res
+    adv = server.advise("race")
+    assert "## Reading" in adv["guide"] and "## race" in adv["guide"] and "## street" not in adv["guide"], adv["guide"][:200]
+    assert claude.rx_count == s["packets_ok"], (claude.rx_count, s["packets_ok"])
+    print("udp+mcp ok:", s["packets_ok"], "packets;", snap["gear"], "gear")
+
+
+def test_truck_layout():
+    lay = S.make_layout(protocol.decode(simulate.make_packet(1.0, 1, layout="semi"))["wheels"])
+    assert lay["n_axles"] == 3 and len(set(lay["labels"])) == 10, lay
+    assert sorted(lay["labels"])[:4] == ["A1L", "A1R", "A2Li", "A2Lo"], lay["labels"]
+    print("semi layout ok:", " ".join(lay["labels"]))
+
+
+def test_recording():
+    import tempfile
+    import recording
+    st = S.Store(history_s=60, record_dir=tempfile.mkdtemp())
+    feed(st, 1)
+    st.start_recording()
+    feed(st, 8, t_off=2)
+    st.mark_run("soft rear", "rear springs -2")
+    feed(st, 8, t_off=10, rear_slip=2.0)
+    saved = st.stop_recording()
+    rec = recording.load(recording.path_of(saved["name"], st.record_dir))
+    assert [r["label"] for r in rec.runs][1:] == ["soft rear"], rec.runs
+    a = S.analyze(*rec.select(run=rec.runs[1]["id"]))
+    assert a["run_label"] == "soft rear" and "oversteer" in a["handling"]["tendency_heuristic"], a
+    meta = recording.list_all(st.record_dir)[0]
+    assert meta["ended"] and len(meta["runs"]) == 2, meta
+    print("recording ok:", saved["samples"], "samples,", saved["size_mb"], "MB")
+
+
+def test_update_check():
+    import launcher
+    assert launcher.newer("v0.2.0", "0.1.0") and launcher.newer("v0.10.0", "0.9.9") and launcher.newer("v1.0", "0.9.9")
+    assert not launcher.newer("v0.1.0", "0.1.0") and not launcher.newer("v0.0.9", "0.1.0")
+    print("update check ok")
+
+
+def test_layouts():
+    import tempfile
+    import dashboard
+    import recording
+    d = tempfile.mkdtemp()
+    real_app_dir = recording.app_dir
+    recording.app_dir = lambda: os.path.join(d, "missing")    # can't write there -> per-user folder
+    assert recording.data_dir.__wrapped__().endswith("MotorHub"), recording.data_dir.__wrapped__()
+    recording.app_dir = lambda: d
+    assert recording.data_dir.__wrapped__() == d
+    recording.app_dir = real_app_dir
+    recording.data_dir = lambda: d                 # never the real app folder
+    assert dashboard.load_layouts() == {}
+    doc = {"version": 1, "current": "d1", "pages": [{"id": "d1", "name": "Drift", "items": [{"p": "map", "x": 0, "y": 0, "w": 7, "h": 9}]}]}
+    dashboard.save_layouts(doc)
+    assert dashboard.load_layouts() == doc
+    ts = [threading.Thread(target=dashboard.save_layouts, args=({**doc, "n": i},)) for i in range(30)]
+    for t in ts: t.start()
+    for t in ts: t.join()
+    assert dashboard.load_layouts()["pages"] == doc["pages"]   # parallel saves leave valid JSON
+    try:
+        dashboard.save_layouts({"pages": "nope"})
+        raise AssertionError("bad layouts accepted")
+    except ValueError:
+        pass
+    print("layouts ok")
+
+
+if __name__ == "__main__":
+    test_roundtrip(); print("roundtrip ok")
+    test_analysis()
+    test_pause_and_silence(); print("pause/silence ok")
+    test_udp_and_mcp()
+    test_truck_layout()
+    test_recording()
+    test_layouts()
+    test_update_check()

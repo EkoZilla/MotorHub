@@ -1,0 +1,596 @@
+"""Live telemetry store + analysis for the Motor Town connector.
+
+Receiver thread -> Store.ingest() -> downsampled ring buffer -> analyze().
+Nothing here prints to stdout (the MCP stdio transport owns it); log to stderr.
+"""
+import atexit
+import math
+import os
+import signal
+import socket
+import statistics as st
+import sys
+import threading
+import time
+from collections import deque
+
+import protocol
+
+VERSION = "0.1.0"           # this build; bump with each GitHub release tag (v0.1.0)
+KEEP_INTERVAL_S = 0.045      # ~20 Hz kept out of 60 Hz received
+MAX_DT = 0.25                # cap per-sample time weight so gaps don't inflate fractions
+G = 9.81
+
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+def resource(name):
+    """Path of a bundled data file (dashboard.html, TUNING_GUIDE.md, parts.csv), from source or a PyInstaller build."""
+    return os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), name)
+
+
+def from_env():
+    """Store + running UDP receiver, configured by MT_PORT, MT_BIND, MT_FORWARD, MT_HISTORY_S, MT_RECORD_DIR."""
+    st = Store(history_s=int(os.environ.get("MT_HISTORY_S", "1200")), record_dir=os.environ.get("MT_RECORD_DIR") or None)
+    st.receiver = Receiver(st, bind=os.environ.get("MT_BIND", "127.0.0.1"), port=int(os.environ.get("MT_PORT", "33330")),
+                           forward=os.environ.get("MT_FORWARD") or None)
+    st.receiver.start()
+    atexit.register(st.stop_recording)            # finish session.json on a normal exit
+    if threading.current_thread() is threading.main_thread() and hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))   # killed politely -> normal exit, recording finished
+    return st
+
+
+def r(x, n=2):
+    return None if x is None else round(x, n)
+
+
+def mean(v):
+    return sum(v) / len(v) if v else None
+
+
+class Store:
+    def __init__(self, history_s=1200, record_dir=None):
+        self.lock = threading.RLock()
+        self.samples = deque(maxlen=int(history_s / KEEP_INTERVAL_S))
+        self.latest = None
+        self.last_rx = None           # time.monotonic() of last valid packet
+        self.paused = False
+        self.rx_count = 0
+        self.bad_count = 0
+        self.last_error = None
+        self.runs = []                # dicts: id, label, notes, vehicle_key, vehicle_name, layout, t0
+        self.laps = []                # completed lap / attempt records
+        self._last_kept_t = None
+        self._cur_run = None
+        self._lap_max = 0.0
+        self._attempt = 0
+        self._last_elapsed = None
+        self._finished = False
+        self._cur_lap_key = None
+        self.record_dir = record_dir    # None = recording.default_dir()
+        self.rec = None                 # recording.Recorder while recording
+
+    # ---------------- ingest ----------------
+    def ingest(self, data: bytes):
+        try:
+            p = protocol.decode(data)
+        except protocol.DecodeError as e:
+            with self.lock:
+                self.bad_count += 1
+                self.last_error = str(e)
+            return
+        with self.lock:
+            self.rx_count += 1
+            self.last_rx = time.monotonic()
+            self.latest = p
+            self.paused = bool(p["flags"] & 0x01)
+            if "wheels" not in p:
+                self.last_error = "v1.0 packet: no wheel/engine data, upgrade game"
+                return
+            if self.paused:
+                return
+            t = p["timestamp_us"] / 1e6
+            if self._last_kept_t is not None and 0 <= t - self._last_kept_t < KEEP_INTERVAL_S:
+                return
+            if self._last_kept_t is not None and t < self._last_kept_t:
+                self._new_run(p, "auto: clock went backwards")
+            self._last_kept_t = t
+            run = self._ensure_run(p)
+            s = self._compact(p, t, run["id"])
+            self._track_laps(p, s)
+            self.samples.append(s)
+            if self.rec:
+                try:
+                    self.rec.write(run, s, p)
+                except OSError as e:     # disk full, folder removed: stop recording, keep receiving
+                    self.last_error = f"recording stopped: {e}"
+                    log(self.last_error)
+                    self.rec = None
+
+    def _ensure_run(self, p):
+        key = p.get("vehicle_key") or str(p["vehicle_class_hash"])
+        if self._cur_run is None or self._cur_run["vehicle_key"] != key:
+            self._new_run(p, "auto: vehicle changed" if self._cur_run else "auto: first sample")
+        return self._cur_run
+
+    def _new_run(self, p, label, notes=""):
+        key = p.get("vehicle_key") or str(p["vehicle_class_hash"])
+        run = {
+            "id": len(self.runs) + 1, "label": label, "notes": notes,
+            "vehicle_key": key, "vehicle_name": p.get("vehicle_name_en", ""),
+            "layout": make_layout(p.get("wheels", [])),
+            "wheel_pos": [(w["local_forward_m"], w["local_right_m"]) for w in p.get("wheels", [])],
+            "started_at": time.strftime("%H:%M:%S"),
+        }
+        self.runs.append(run)
+        self._cur_run = run
+        self._attempt = 0
+        self._last_elapsed = None
+        self._lap_max = 0.0
+        self._cur_lap_key = None
+        return run
+
+    def mark_run(self, label, notes=""):
+        with self.lock:
+            if self.latest is None:
+                raise RuntimeError("no telemetry received yet")
+            return self._new_run(self.latest, label, notes)["id"]
+
+    @staticmethod
+    def _compact(p, t, run_id):
+        a = p["acceleration_local_cm_s2"]
+        w = [(x["slip_ratio"], x["slip_angle_deg"], x["suspension_ratio"], x["tire_temp_c"],
+              x["brake_temp_c"], x["vertical_load_n"], x["contact"], x["tire_damage"])
+             for x in p["wheels"]]
+        return {
+            "t": t, "run": run_id, "lap": None,
+            "spd": p["speed_kmh"], "rpm": p["engine_rpm"], "maxrpm": p["engine_max_rpm"],
+            "gear": p["current_gear"], "maxgear": p["max_forward_gear"],
+            "thr": p["throttle"], "brk": p["brake"], "str": p["steering"], "hb": p["handbrake"],
+            "f1": p["flags"], "f2": p["flags2"],
+            "ax": a[0] / 100.0, "ay": a[1] / 100.0, "az": a[2] / 100.0,
+            "yaw": p["angular_velocity_local_rad_s"][2],
+            "kw": p["engine_power_kw"], "nm": p["engine_torque_nm"], "boost": p["boost_bar"],
+            "cool": p["coolant_temp_c"], "fuel_lph": p["fuel_rate_lph"],
+            "fuel": p["fuel_amount"], "edmg": p["engine_damage"],
+            "mass": p["combination_gross_weight_kg"] if "combination_gross_weight_kg" in p
+            else p["gross_weight_kg"],
+            "w": w,
+        }
+
+    def _track_laps(self, p, s):
+        src = p["race_source"]
+        if src == 0:
+            self._last_elapsed = None
+            self._finished = False
+            self._cur_lap_key = None
+            return
+        run_id = s["run"]
+        if src == 1:
+            key = p["lap_number"]
+            if self._cur_lap_key is None:
+                self._cur_lap_key = key
+            if key > self._cur_lap_key:
+                self._record_lap(run_id, self._cur_lap_key, self._lap_max, "event race lap")
+                self._lap_max = 0.0
+                self._cur_lap_key = key
+            self._lap_max = max(self._lap_max, p["lap_time_s"])
+            fin = bool(p["flags2"] & 0x08000)
+            if fin and not self._finished:
+                self._record_lap(run_id, key, self._lap_max, "event race final lap")
+            self._finished = fin
+            s["lap"] = key
+        else:
+            el = p["race_elapsed_s"]
+            if self._last_elapsed is not None and el + 1.0 < self._last_elapsed:
+                self._record_lap(run_id, self._attempt, self._last_elapsed, "attempt")
+                self._attempt += 1
+            self._last_elapsed = el
+            s["lap"] = self._attempt
+
+    def _record_lap(self, run_id, key, secs, kind):
+        if secs and secs > 1:
+            self.laps.append({"run": run_id, "lap": key, "time_s": r(secs, 3), "kind": kind})
+
+    # ---------------- recording to disk ----------------
+    def start_recording(self):
+        import recording
+        with self.lock:
+            if self.rec is None:
+                self.rec = recording.Recorder(self, self.record_dir)
+            return self.rec.info()
+
+    def stop_recording(self):
+        with self.lock:
+            rec, self.rec = self.rec, None
+        return rec.close() if rec else None
+
+    def recording_status(self):
+        with self.lock:
+            return self.rec.info() if self.rec else None
+
+    # ---------------- queries ----------------
+    def status(self):
+        with self.lock:
+            age = None if self.last_rx is None else time.monotonic() - self.last_rx
+            p = self.latest or {}
+            return {
+                "receiving": age is not None and age < 2.0,
+                "seconds_since_last_packet": r(age, 1),
+                "paused": self.paused,
+                "packets_ok": self.rx_count, "packets_rejected": self.bad_count,
+                "last_error": self.last_error,
+                "protocol": ".".join(map(str, p.get("version", ()))) or None,
+                "vehicle": p.get("vehicle_name_en"),
+                "stored_samples": len(self.samples),
+                "current_run": self._cur_run["id"] if self._cur_run else None,
+                "recording": self.rec.info() if self.rec else None,
+            }
+
+    def snapshot(self):
+        with self.lock:
+            p = self.latest
+            if p is None:
+                return {"error": "no packets received yet"}
+            lay = self._cur_run["layout"] if self._cur_run else make_layout(p.get("wheels", []))
+            wheels = {}
+            for i, w in enumerate(p.get("wheels", [])):
+                wheels[lay["labels"][i]] = {
+                    "tire_c": r(w["tire_temp_c"], 1), "brake_c": r(w["brake_temp_c"], 0),
+                    "slip_ratio": r(w["slip_ratio"], 3), "slip_deg": r(w["slip_angle_deg"], 2),
+                    "susp": r(w["suspension_ratio"], 2), "load_n": r(w["vertical_load_n"], 0),
+                    "surface": w["surface"], "contact": w["contact"],
+                    "tire_dmg": r(w["tire_damage"], 3),
+                    "fwd": r(w["local_forward_m"], 2), "right": r(w["local_right_m"], 2)}
+            return {
+                "vehicle": p.get("vehicle_name_en"), "paused": self.paused,
+                "speed_kmh": r(p["speed_kmh"], 1), "rpm": r(p["engine_rpm"], 0),
+                "max_rpm": r(p["engine_max_rpm"], 0), "gear": p["current_gear"],
+                "throttle": r(p["throttle"]), "brake": r(p["brake"]), "steer": r(p["steering"]),
+                "power_kw": r(p.get("engine_power_kw"), 1), "torque_nm": r(p.get("engine_torque_nm"), 1),
+                "boost_bar": r(p.get("boost_bar"), 2), "coolant_c": r(p.get("coolant_temp_c"), 1),
+                "fuel_l": r(p.get("fuel_amount"), 1), "fuel_lph": r(p.get("fuel_rate_lph"), 1),
+                "lat_g": r(p["acceleration_local_cm_s2"][1] / 100 / G, 2),
+                "long_g": r(p["acceleration_local_cm_s2"][0] / 100 / G, 2),
+                "mass_kg": r(p.get("combination_gross_weight_kg", p.get("gross_weight_kg")), 0),
+                "trailers": p.get("trailer_count"), "wheels": wheels,
+                "fuel_cap_l": r(p.get("fuel_capacity"), 1),
+                "road_limit_kmh": r(p.get("road_speed_limit_kmh"), 0),
+                "aids": {"abs": bool(p["flags"] & 0x10), "tc": bool(p["flags"] & 0x20),
+                         "limiter": bool(p.get("flags2", 0) & 0x10),
+                         "overheat": bool(p.get("flags2", 0) & 0x04),
+                         "handbrake": bool(p["handbrake"]),
+                         "shifting": bool(p.get("flags2", 0) & 0x20)},
+                "race": {"source": p.get("race_source"), "lap": p.get("lap_number"),
+                         "lap_time_s": r(p.get("lap_time_s"), 3), "last_lap_s": r(p.get("last_lap_s"), 3),
+                         "best_lap_s": r(p.get("best_lap_s"), 3)},
+            }
+
+    def full(self):
+        """Every decoded field of the latest packet, plus readable enum/flag names."""
+        with self.lock:
+            p = self.latest
+            lay = self._cur_run["layout"] if self._cur_run else None
+        if p is None:
+            return {"error": "no packets received yet"}
+        o = _jsonable(p)
+        o["flag_names"] = protocol.flag_names(p["flags"], protocol.FLAGS)
+        if "flags2" in p:
+            o["flag2_names"] = protocol.flag_names(p["flags2"], protocol.FLAGS2)
+            o["enum_names"] = {k: protocol.enum_name(k, p[k]) for k in protocol.ENUMS}
+            labels = (lay or make_layout(p["wheels"]))["labels"]
+            o["wheels"] = [dict(w, label=labels[i] if i < len(labels) else str(i),
+                                surface_name=protocol.enum_name("surface", w["surface"]))
+                           for i, w in enumerate(p["wheels"])]
+            ax = p["acceleration_local_cm_s2"]
+            o["derived"] = {
+                "lat_g": r(ax[1] / 100 / G, 3), "long_g": r(ax[0] / 100 / G, 3),
+                "vert_g": r(ax[2] / 100 / G, 3),
+                "heading_deg": r(_yaw_deg(p["rotation_xyzw"]), 1),
+                "fuel_l_per_100km": r(100 * p["fuel_rate_lph"] / p["speed_kmh"], 2)
+                if p["speed_kmh"] > 5 else None,
+                "total_cargo_kg": r(p["cargo_weight_kg"] + p.get("trailers_cargo_weight_kg", 0), 0),
+                "over_road_limit_kmh": r(p["speed_kmh"] - p["road_speed_limit_kmh"], 1)
+                if p["road_speed_limit_kmh"] > 0 else None,
+            }
+        return o
+
+    def select(self, seconds=None, run=None, lap=None):
+        with self.lock:
+            data = list(self.samples)
+            runs = {x["id"]: x for x in self.runs}
+        if not data:
+            return [], None
+        if run is not None:
+            data = [s for s in data if s["run"] == run]
+        elif seconds is not None:
+            cut = data[-1]["t"] - seconds
+            data = [s for s in data if s["t"] >= cut]
+        else:
+            data = [s for s in data if s["run"] == data[-1]["run"]]
+        if lap is not None:
+            data = [s for s in data if s["lap"] == lap]
+        return data, (runs.get(data[-1]["run"]) if data else None)
+
+    def run_list(self):
+        with self.lock:
+            counts = {}
+            for s in self.samples:
+                counts[s["run"]] = counts.get(s["run"], 0) + 1
+            return [{"id": x["id"], "label": x["label"], "notes": x["notes"],
+                     "vehicle": x["vehicle_name"], "started": x["started_at"],
+                     "seconds_stored": r(counts.get(x["id"], 0) * KEEP_INTERVAL_S, 0)}
+                    for x in self.runs]
+
+
+def _yaw_deg(q):
+    x, y, z, w = q
+    return math.degrees(math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))
+
+
+def _jsonable(p):
+    o = dict(p)
+    o["version"] = ".".join(map(str, p["version"]))
+    for k in ("timestamp_us", "vehicle_id", "money"):
+        if k in o:
+            o[k] = str(o[k])
+    return o
+
+
+# ---------------- layout ----------------
+
+def make_layout(wheels):
+    pos = [(w["local_forward_m"], w["local_right_m"]) for w in wheels]
+    if not pos:
+        return {"labels": [], "axle": [], "side": [], "n_axles": 0}
+    order = sorted(range(len(pos)), key=lambda i: -pos[i][0])
+    axle = [0] * len(pos)
+    k = 0
+    for j, i in enumerate(order):
+        if j and pos[order[j - 1]][0] - pos[i][0] > 0.35:
+            k += 1
+        axle[i] = k
+    side = ["L" if p[1] < -0.05 else "R" if p[1] > 0.05 else "C" for p in pos]
+    n_axles = k + 1
+    if len(pos) == 4 and n_axles == 2:
+        labels = [("F" if axle[i] == 0 else "R") + side[i] for i in range(4)]
+    else:
+        labels = [f"A{axle[i] + 1}{side[i]}" for i in range(len(pos))]
+        for lab in set(labels):                 # dual wheels share axle+side: outer "o", inner "i"
+            same = sorted((i for i in range(len(pos)) if labels[i] == lab), key=lambda i: -abs(pos[i][1]))
+            if len(same) > 1:
+                for n, i in enumerate(same):
+                    labels[i] += "o" if n == 0 else "i" if len(same) == 2 else str(n + 1)
+    return {"labels": labels, "axle": axle, "side": side, "n_axles": n_axles}
+
+
+# ---------------- analysis ----------------
+
+def analyze(data, run):
+    if len(data) < 20:
+        return {"error": "not enough driving samples (need ~1 s of unpaused driving)",
+                "samples": len(data)}
+    lay = run["layout"]
+    nw = len(lay["labels"])
+    dts = [MAX_DT if i == 0 else min(max(data[i]["t"] - data[i - 1]["t"], 0), MAX_DT)
+           for i in range(len(data))]
+    total = sum(dts)
+
+    def frac(pred):
+        return sum(d for s, d in zip(data, dts) if pred(s)) / total
+
+    moving = [s for s in data if s["spd"] > 5]
+    out = {
+        "vehicle": run["vehicle_name"], "run": run["id"], "run_label": run["label"],
+        "run_notes": run["notes"], "seconds": r(total, 1),
+        "speed_kmh": {"max": r(max(s["spd"] for s in data), 1),
+                      "avg_moving": r(mean([s["spd"] for s in moving]), 1)},
+        "mass_kg_avg": r(mean([s["mass"] for s in data]), 0),
+        "inputs": {
+            "full_throttle_pct": r(100 * frac(lambda s: s["thr"] > 0.95), 1),
+            "braking_pct": r(100 * frac(lambda s: s["brk"] > 0.1), 1),
+            "coasting_pct": r(100 * frac(lambda s: s["thr"] < 0.05 and s["brk"] < 0.05), 1),
+            "handbrake_pct": r(100 * frac(lambda s: s["hb"]), 2),
+            "steer_sat_pct": r(100 * frac(lambda s: abs(s["str"]) > 0.9), 1),
+        },
+        "peaks_g": {
+            "lateral": r(max(abs(s["ay"]) for s in data) / G, 2),
+            "accel": r(max(s["ax"] for s in data) / G, 2),
+            "braking": r(-min(s["ax"] for s in data) / G, 2),
+        },
+        "driver_aids_pct": {
+            "abs_active": r(100 * frac(lambda s: s["f1"] & 0x10), 1),
+            "tc_active": r(100 * frac(lambda s: s["f1"] & 0x20), 1),
+        },
+        "airborne_pct": r(100 * frac(lambda s: s["w"] and not any(w[6] for w in s["w"])), 2),
+    }
+    out["engine"] = engine_section(data, dts, total)
+    if nw:
+        out["wheels"] = wheel_section(data, dts, lay)
+        out["handling"] = handling_section(data, lay)
+        out["braking"] = braking_traction_section(data, lay)
+    return out
+
+
+def engine_section(data, dts, total):
+    cool = [s["cool"] for s in data]
+    top_gear = max(s["maxgear"] for s in data)
+    at_limiter_top = [s for s in data if s["gear"] == top_gear and top_gear > 0]
+    lim_pct = 100 * sum(d for s, d in zip(data, dts) if s["f2"] & 0x10) / total
+    shifts = []
+    for a, b in zip(data, data[1:]):
+        if a["run"] == b["run"] and 0 < a["gear"] < b["gear"] and a["maxrpm"] > 0:
+            shifts.append((a["gear"], a["rpm"] / a["maxrpm"]))
+    bins = {}
+    for s in data:
+        if s["thr"] > 0.9 and s["gear"] > 0 and s["kw"] > 0 and s["rpm"] > 0:
+            bins.setdefault(int(s["rpm"] // 250) * 250, []).append((s["kw"], s["nm"]))
+    curve = [[b, r(mean([x[0] for x in v]), 1), r(mean([x[1] for x in v]), 0)]
+             for b, v in sorted(bins.items()) if len(v) >= 5]
+    peak = max(curve, key=lambda c: c[1]) if curve else None
+    maxrpm = max(s["maxrpm"] for s in data)
+    return {
+        "max_rpm_limit": r(maxrpm, 0), "peak_rpm_seen": r(max(s["rpm"] for s in data), 0),
+        "rev_limiter_pct": r(lim_pct, 2),
+        "coolant_c": {"avg": r(mean(cool), 1), "max": r(max(cool), 1)},
+        "overheated_pct": r(100 * sum(d for s, d in zip(data, dts) if s["f2"] & 0x04) / total, 2),
+        "boost_bar_max": r(max(s["boost"] for s in data), 2),
+        "fuel_lph_avg_moving": r(mean([s["fuel_lph"] for s in data if s["spd"] > 5]), 1),
+        "engine_damage_max": r(max(s["edmg"] for s in data), 3),
+        "upshifts": {"count": len(shifts),
+                     "avg_rpm_pct_of_max": r(100 * mean([x[1] for x in shifts]), 1) if shifts else None,
+                     "min_rpm_pct": r(100 * min(x[1] for x in shifts), 1) if shifts else None,
+                     "max_rpm_pct": r(100 * max(x[1] for x in shifts), 1) if shifts else None},
+        "top_gear": top_gear,
+        "time_in_top_gear_pct": r(100 * len(at_limiter_top) / len(data), 1),
+        "full_throttle_power_curve_rpm_kw_nm": curve,
+        "peak_power": {"rpm": peak[0], "kw": peak[1]} if peak else None,
+    }
+
+
+def wheel_section(data, dts, lay):
+    total = sum(dts)
+    res = {}
+    n = len(lay["labels"])
+    for i in range(n):
+        ws = [s["w"][i] for s in data if len(s["w"]) > i]
+        temps = [w[3] for w in ws]
+        loads = [w[5] for w in ws if w[6]]
+        sus = [w[2] for w in ws]
+        res[lay["labels"][i]] = {
+            "tire_c": {"avg": r(mean(temps), 1), "max": r(max(temps), 1)},
+            "brake_c_max": r(max(w[4] for w in ws), 0),
+            "load_n": {"avg": r(mean(loads), 0), "max": r(max(loads), 0) if loads else None,
+                       "stdev": r(st.pstdev(loads), 0) if len(loads) > 2 else None},
+            "susp_ratio_avg": r(mean(sus), 2),
+            "bottomed_pct": r(100 * sum(1 for x in sus if x > 0.95) / len(sus), 1),
+            "topped_out_pct": r(100 * sum(1 for x in sus if x < 0.05) / len(sus), 1),
+            "off_ground_pct": r(100 * sum(1 for w in ws if not w[6]) / len(ws), 1),
+            "tire_damage_max": r(max(w[7] for w in ws), 3),
+        }
+    axle_avg = {}
+    for a in range(lay["n_axles"]):
+        idx = [i for i in range(n) if lay["axle"][i] == a]
+        axle_avg[f"axle{a + 1}"] = {
+            "tire_c": r(mean([res[lay["labels"][i]]["tire_c"]["avg"] for i in idx]), 1),
+            "load_share_pct": None}
+    tot_load = sum(res[l]["load_n"]["avg"] or 0 for l in lay["labels"])
+    for a in range(lay["n_axles"]):
+        idx = [i for i in range(n) if lay["axle"][i] == a]
+        if tot_load:
+            axle_avg[f"axle{a + 1}"]["load_share_pct"] = r(
+                100 * sum(res[lay["labels"][i]]["load_n"]["avg"] or 0 for i in idx) / tot_load, 1)
+    left = [res[lay["labels"][i]]["tire_c"]["avg"] for i in range(n) if lay["side"][i] == "L"]
+    right = [res[lay["labels"][i]]["tire_c"]["avg"] for i in range(n) if lay["side"][i] == "R"]
+    return {"per_wheel": res, "per_axle": axle_avg,
+            "tire_temp_left_minus_right_c": r(mean(left) - mean(right), 1) if left and right else None}
+
+
+def handling_section(data, lay):
+    """Heuristic only: compares slip angle front vs rear while cornering."""
+    n = len(lay["labels"])
+    if lay["n_axles"] < 2:
+        return {"note": "single-axle layout, no front/rear comparison"}
+    front = [i for i in range(n) if lay["axle"][i] == 0]
+    rear = [i for i in range(n) if lay["axle"][i] == lay["n_axles"] - 1]
+    corner = [s for s in data if s["spd"] > 30 and abs(s["ay"]) > 3.0 and not s["hb"]
+              and len(s["w"]) == n]
+    if len(corner) < 10:
+        return {"note": "not enough cornering (>0.3 g, >30 km/h) samples", "samples": len(corner)}
+
+    def axle_slip(idx):
+        v = [abs(s["w"][i][1]) for s in corner for i in idx if s["w"][i][6]]
+        return mean(v)
+    f, rr = axle_slip(front), axle_slip(rear)
+    ratio = rr / f if f else None
+    lean = None
+    if ratio is not None:
+        lean = "rear slides more (oversteer-ish)" if ratio > 1.15 else \
+            "front slides more (understeer-ish)" if ratio < 0.87 else "roughly balanced"
+    sat = [s for s in corner if abs(s["str"]) > 0.9]
+    return {"cornering_samples": len(corner),
+            "mean_abs_slip_deg": {"front": r(f, 2), "rear": r(rr, 2)},
+            "rear_over_front_slip": r(ratio, 2), "tendency_heuristic": lean,
+            "avg_lat_g_in_corners": r(mean([abs(s["ay"]) for s in corner]) / G, 2),
+            "steering_saturated_in_corners_pct": r(100 * len(sat) / len(corner), 1)}
+
+
+def braking_traction_section(data, lay):
+    n = len(lay["labels"])
+    last = lay["n_axles"] - 1
+    if n == 0:
+        return {}
+    brk = [s for s in data if s["brk"] > 0.5 and s["spd"] > 20 and len(s["w"]) == n]
+    acc = [s for s in data if s["thr"] > 0.8 and s["spd"] > 5 and len(s["w"]) == n]
+
+    def by_axle(samples, k):
+        return [abs(s["w"][i][0]) for s in samples for i in range(n) if lay["axle"][i] == k]
+    res = {"hard_braking_samples": len(brk), "hard_throttle_samples": len(acc)}
+    if brk:
+        res["lockup_pct_of_hard_braking"] = r(100 * sum(
+            1 for s in brk if any(abs(w[0]) > 0.5 for w in s["w"])) / len(brk), 1)
+        res["brake_temp_max_c"] = {lay["labels"][i]: r(max(s["w"][i][4] for s in brk), 0)
+                                   for i in range(n)}
+        res["avg_abs_slip_ratio_front_vs_rear"] = [r(mean(by_axle(brk, 0)), 3),
+                                                   r(mean(by_axle(brk, last)), 3)]
+    if acc:
+        res["wheelspin_pct_of_hard_throttle"] = r(100 * sum(
+            1 for s in acc if any(abs(w[0]) > 0.3 for w in s["w"])) / len(acc), 1)
+        res["avg_abs_slip_ratio_front_vs_rear_on_throttle"] = [r(mean(by_axle(acc, 0)), 3),
+                                                               r(mean(by_axle(acc, last)), 3)]
+    return res
+
+
+def flatten(d, prefix=""):
+    out = {}
+    for k, v in d.items():
+        key = f"{prefix}{k}"
+        if isinstance(v, dict):
+            out.update(flatten(v, key + "."))
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[key] = v
+    return out
+
+
+def diff(a, b):
+    fa, fb = flatten(a), flatten(b)
+    rows = {}
+    for k in fa:
+        if k in fb and k not in ("run", "seconds") and fa[k] != fb[k]:
+            rows[k] = {"a": fa[k], "b": fb[k], "delta": r(fb[k] - fa[k], 3)}
+    return rows
+
+
+# ---------------- UDP receiver ----------------
+
+class Receiver(threading.Thread):
+    def __init__(self, store, bind="127.0.0.1", port=33330, forward=None):
+        super().__init__(daemon=True)
+        self.store = store
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+        self.sock.bind((bind, port))
+        self.sock.settimeout(0.5)
+        self.forward = None
+        if forward:
+            h, p = forward.rsplit(":", 1)
+            self.forward = (h, int(p))
+        log(f"listening for Motor Town telemetry on udp://{bind}:{port}")
+
+    def run(self):
+        while True:
+            try:
+                data, _ = self.sock.recvfrom(4096)
+            except (socket.timeout, ConnectionResetError):   # Windows reports a closed forward target this way
+                continue
+            except OSError:
+                break
+            if self.forward:
+                try:
+                    self.sock.sendto(data, self.forward)
+                except OSError:
+                    pass
+            self.store.ingest(data)

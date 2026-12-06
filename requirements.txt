@@ -1,0 +1,2 @@
+mcp>=1.2,<2
+pywebview>=5; sys_platform == "win32"   # app window on Windows (Linux uses system WebKitGTK)

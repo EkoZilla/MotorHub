@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""The app: what `motortown` with no arguments opens. Receives telemetry and shows the dashboard in its own window.
+
+Windows: pywebview (Edge WebView2, part of Windows 10/11). Linux: the system's GTK + WebKitGTK through ctypes,
+so nothing is bundled. No web view available: opens the normal browser instead.
+Closing the window ends the program (a recording in progress is finished first).
+Test data and Claude are started from the dashboard's App menu (POST /api/app).
+"""
+import atexit
+import ctypes
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import urllib.request
+import webbrowser
+
+import dashboard
+import store as S
+
+WIN = os.name == "nt"
+# how to run this program again with other arguments: the built app is one executable
+SELF = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "motortown.py")]
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if WIN else 0
+CLAUDE_UDP = 33331          # the app forwards every packet here for Claude's own connector
+TERMINALS = (["konsole", "--nofork", "-e"], ["xterm", "-e"], ["gnome-terminal", "--wait", "--"])
+SYSTEM_LIBS = ("libgtk-3.so.0", "libwebkit2gtk-4.1.so.0", "libgobject-2.0.so.0")
+REPO = "EkoZilla/MotorHub"
+store = sim = claude = None   # sim and claude: processes started from the dashboard, stopped when the app closes
+
+
+update = None              # newer release on GitHub: {"version", "url"}, found at start
+
+
+def newer(tag, cur):
+    v = lambda s: tuple(int(x) for x in re.findall(r"\d+", s)[:3])
+    return v(tag) > v(cur)
+
+
+def check_update():
+    """Once at start: is there a newer MotorHub release? Offline or no release: nothing happens."""
+    global update
+    try:
+        req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases/latest", headers={"User-Agent": "MotorHub"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            rel = json.load(r)
+        if newer(rel["tag_name"], S.VERSION):
+            update = {"version": rel["tag_name"], "url": rel["html_url"]}
+            S.log("new MotorHub release:", rel["tag_name"])
+    except Exception as e:
+        S.log("update check skipped:", e)
+
+
+def claude_cmd():
+    """Command that opens a terminal running Claude Code with the connector loaded, or an error text."""
+    if not shutil.which("claude"):
+        return "Claude Code (claude) is not installed or not on PATH."
+    if not getattr(sys, "frozen", False) and importlib.util.find_spec("mcp") is None:   # Claude's connector runs on this same Python
+        return "Claude's connector needs the mcp package: pip install -r requirements.txt"
+    cfg = os.path.join(tempfile.gettempdir(), "motortown-mcp.json")
+    with open(cfg, "w", encoding="utf-8") as f:   # Claude's connector gets forwarded packets and serves no dashboard
+        json.dump({"mcpServers": {"motortown": {"command": SELF[0], "args": SELF[1:] + ["--mcp"],
+                                                "env": {"MT_PORT": str(CLAUDE_UDP), "MT_DASH": "0"}}}}, f)
+    if WIN:
+        return ["cmd", "/c", "claude", "--mcp-config", cfg]
+    term = next((t for t in TERMINALS if shutil.which(t[0])), None)
+    return term + ["claude", "--mcp-config", cfg] if term else "No terminal found (konsole, xterm, gnome-terminal)."
+
+
+def running(proc):
+    return proc is not None and proc.poll() is None
+
+
+def kill(proc):
+    if not running(proc):
+        return
+    if WIN:   # whole process tree: the terminal and what runs in it
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, creationflags=NO_WINDOW)
+    else:
+        try:
+            os.killpg(proc.pid, 15)
+        except ProcessLookupError:
+            pass
+
+
+def cleanup():
+    kill(sim)
+    kill(claude)
+
+
+def action(do):
+    """Buttons in the dashboard's App menu."""
+    global sim, claude
+    if do == "simulate":
+        if running(sim):
+            return {"ok": True, "message": "Test data is already being sent."}
+        sim = subprocess.Popen(SELF + ["--simulate", "--port", os.environ.get("MT_PORT", "33330"), "--seconds", "60"],
+                               start_new_session=not WIN, creationflags=NO_WINDOW)
+        return {"ok": True, "message": "Sending 60 s of test data (not real game data)."}
+    if do == "claude":
+        if running(claude):
+            return {"ok": True, "message": "Claude is already open."}
+        cmd = claude_cmd()
+        if isinstance(cmd, str):
+            return {"ok": False, "message": cmd}
+        store.receiver.forward = ("127.0.0.1", CLAUDE_UDP)
+        io = dict(creationflags=subprocess.CREATE_NEW_CONSOLE) if WIN else \
+            dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)
+        claude = subprocess.Popen(cmd, **io)
+        return {"ok": True, "message": "Claude opened in a terminal window."}
+    if do == "releases" and update:
+        webbrowser.open(update["url"])   # the system browser, not the app window
+        return {"ok": True, "message": f"Opened the {update['version']} download page."}
+    if do == "quit":
+        store.stop_recording()
+        cleanup()
+        threading.Timer(0.3, os._exit, (0,)).start()   # after the reply is sent
+        return {"ok": True, "message": "MotorHub closed."}
+    raise ValueError(f"unknown action {do!r}")
+
+
+def gtk_window(url):
+    """Linux: a GTK window with a WebKit view, through the system libraries. False if they are missing."""
+    if getattr(sys, "frozen", False):   # built app: WebKit's helper processes must load the system libraries, not the bundled ones
+        os.environ["LD_LIBRARY_PATH"] = os.environ.get("LD_LIBRARY_PATH_ORIG", "")
+    try:   # names from a tuple, not literals: PyInstaller would otherwise bundle WebKit (~150 MB) into the app
+        gtk, wk, gobj = (ctypes.CDLL(n) for n in SYSTEM_LIBS)
+    except OSError:
+        return False
+    if not gtk.gtk_init_check(None, None):
+        return False
+    gtk.gtk_window_new.restype = wk.webkit_web_view_new.restype = ctypes.c_void_p
+    win, view = ctypes.c_void_p(gtk.gtk_window_new(0)), ctypes.c_void_p(wk.webkit_web_view_new())
+    gtk.gtk_window_set_title(win, b"MotorHub")
+    gtk.gtk_window_set_default_size(win, 1440, 900)
+    gtk.gtk_container_add(win, view)
+    wk.webkit_web_view_load_uri(view, url.encode())
+    gobj.g_signal_connect_data(win, b"destroy", ctypes.cast(gtk.gtk_main_quit, ctypes.c_void_p), None, None, 0)
+    gtk.gtk_widget_show_all(win)
+    gtk.gtk_main()
+    return True
+
+
+def webview_window(url):
+    """Windows: pywebview with Edge WebView2. False if it can't start."""
+    try:
+        import webview
+        webview.create_window("MotorHub", url, width=1440, height=900, background_color="#05070d")
+        webview.start()
+        return True
+    except Exception as e:
+        S.log("no app window:", repr(e))
+        return False
+
+
+def main():
+    global store
+    if WIN and getattr(sys, "frozen", False):
+        k = ctypes.windll.kernel32    # double-clicked: drop the empty console window, keep it when started from a terminal
+        if k.GetConsoleProcessList((ctypes.c_uint * 2)(), 2) == 1:
+            k.FreeConsole()
+    url = f"http://localhost:{os.environ.get('MT_DASH_PORT', '8765')}"
+    try:
+        store = S.from_env()
+    except OSError as e:          # UDP port taken: MotorHub is already running, show that one
+        S.log("telemetry port busy, opening the running MotorHub:", e)
+    else:
+        atexit.register(cleanup)
+        threading.Thread(target=check_update, daemon=True).start()
+        if not dashboard.start(store):
+            sys.exit("The dashboard port is taken by another program.")
+    if (webview_window if WIN else gtk_window)(url):
+        return
+    webbrowser.open(url)          # no app window possible: the browser shows the same dashboard
+    if store:
+        S.log("MotorHub runs until you press Quit in the dashboard's App menu (or Ctrl+C).")
+        try:
+            threading.Event().wait()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()

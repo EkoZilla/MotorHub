@@ -1,0 +1,42 @@
+# Motor Town telemetry connector
+
+Python MCP server + local web dashboard for Motor Town: Behind The Wheel UDP telemetry (native protocol 1.2, packets start with `MTTM`).
+
+## Layout
+MotorHub.sh (Linux) and MotorHub.bat (Windows) start the app from source (bin/motortown.py; ./venv if present). Code and bundled data files live in bin/; the project folder keeps README, LICENSE, requirements.txt, docs/ and what the app writes (layouts.json, recordings/).
+- motortown.py: the single entry point (also the built app): no args = the app (dashboard in its own window), --dashboard, --mcp, --simulate
+- protocol.py: binary decoder (v1.0/1.1/1.2) plus a v1.2 encoder used only by tests/simulator
+- store.py: UDP receiver thread, ~20 Hz ring buffer, run tracking, lap tracking, analysis functions; from_env() builds store+receiver, resource() finds bundled data files
+- server.py: MCP tools (status, live_snapshot, all_telemetry, analyze, mark_run, list_runs, compare_runs, laps, advise, record, list_recordings); also starts the dashboard
+- recording.py: saves sessions as a folder (session.json + one CSV per run, compact samples at 20 Hz) and loads them back as a Store, so select/analyze/compare work on saved data
+- dashboard.py + dashboard.html: stdlib HTTP server on 127.0.0.1:8765, 10 Hz polling UI; /api/full (5 Hz) feeds the every-field panels, lamps and track map
+- Dashboard pages: left sidebar (collapses to icons, state in localStorage) lists dashboards; built-ins Cockpit/Tunes/Stats plus user-made ones. Each page is a 24-column grid of panels {p,x,y,w,h} (rows of 2rem) the user moves/resizes/adds/removes in Edit layout. Every panel exists once in a hidden #stash and is moved into #grid when its page opens, so element ids stay unique and always resolve. Layouts are saved via GET/POST /api/layouts to layouts.json in recording.data_dir(): the folder of motortown.exe (frozen) or the project folder above bin/ (source); per-user ~/.local/share/MotorHub or %APPDATA%\MotorHub only if that folder is read-only. Recordings go to recordings/ in the same folder. New panel: add a section data-panel="id" to #stash and an entry in PANELS (title, default w, h). Canvas draw functions return early when their panel isn't shown.
+- launcher.py: the app. Starts store+dashboard in-process and shows it in a window: Windows pywebview (WebView2), Linux system GTK+WebKitGTK 4.1 via ctypes (nothing bundled; library names come from a tuple so PyInstaller doesn't bundle WebKit). No web view: opens the browser. Sidebar App menu (POST /api/app, only when running as the app): test data, Open Claude, Quit. Open Claude runs `claude --mcp-config` in a terminal; that MCP connector listens on UDP 33331 with MT_DASH=0 and the app forwards every packet to it (store.receiver.forward), so Claude has its own store (its mark_run/record don't show in the app's dashboard).
+- build.py: PyInstaller one-file build for the current OS; .github/workflows/build.yml builds Linux + Windows
+- TUNING_GUIDE.md: symptom->part rules and per-goal guidance, returned by advise(goal); read on every call
+- parts.csv: static export of the game's part table (stats changed per part); bundled, advise() returns its path
+- simulate.py: fake car sender (synthetic data, not real game packets)
+- test_connector.py: self-consistency tests
+
+## Setup
+Use a venv: `python3 -m venv venv && ./venv/bin/pip install -r requirements.txt` (needs mcp<2; mcp 2.x renamed FastMCP).
+Tests: `MT_DASH=0 ./venv/bin/python bin/test_connector.py`
+When testing by hand from source, layouts.json and recordings/ land in the project folder (gitignored); set MT_RECORD_DIR to keep test recordings elsewhere.
+No game needed: `./venv/bin/python bin/motortown.py` (app window), or `bin/motortown.py --dashboard` and `bin/motortown.py --simulate --seconds 60`, open http://localhost:8765
+Build: `./venv/bin/pip install pyinstaller && ./venv/bin/python bin/build.py` -> dist/motortown
+
+## Rules / gotchas
+- Never print to stdout in server code: MCP stdio owns it. Log to stderr (store.log).
+- Read data files through store.resource(), never next to __file__: the built app unpacks them to a temp dir.
+- Data next to the program: layouts.json and recordings/ (gitignored). Config is env vars only (MT_PORT, MT_BIND, MT_FORWARD, MT_DASH_PORT, MT_DASH, MT_HISTORY_S, MT_RECORD_DIR).
+- Recording CSV columns are defined once in recording.COLUMNS/WHEEL and map to Store._compact keys; add a compact field there too or it won't be recorded or reloaded.
+- Protocol spec is MotorTownTelemetryProtocol.md (not in this folder; copy it in). Offsets are from datagram byte 0, little-endian, no padding.
+- store.VERSION must match the release tag (v0.1.0 -> "0.1.0"): the app checks GitHub's latest EkoZilla/MotorHub release once at start (launcher.check_update) and the dashboard header warns when it's newer. No release or offline: no warning.
+- Paused samples are dropped. Telemetry has no setup values (springs, camber, gearing), so tuning is A/B via mark_run/compare_runs.
+- Handling balance label is a slip-angle heuristic, not physics.
+
+## Game facts
+- Telemetry vehicle_key matches the vehicle class short name ("Fortem").
+
+## Status
+Decoder matches the game's official sample packets and decoded a real game stream (2026-12-05, 0 rejected). dashboard.html (cockpit layout: tires left, cluster middle, vehicle right; rem-based autoscale) checked in a browser against simulate.py car and semi at 1800/1280/1000/375 px (2026-12-06), no console errors. Linux one-file build tested (dashboard, simulator, MCP handshake) 2026-12-06; app window (system WebKitGTK) tested from source and from the build 2026-12-06 (19 MB). Windows build and its pywebview window not yet run.

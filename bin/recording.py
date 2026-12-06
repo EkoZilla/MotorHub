@@ -1,0 +1,260 @@
+"""Save driving sessions to disk and load them back for analysis.
+
+One folder per recording, readable by people (spreadsheet, text editor) and by AI:
+    <recordings>/2026-12-06_114500_Fortem/
+        session.json   what was recorded: runs, vehicles, wheels, laps, column meanings, a summary per run
+        run01.csv      one row per sample (20 per second) of one run; one vehicle per run
+
+Default folder: recordings/ next to the program (motortown.exe), or ~/.local/share/MotorHub/recordings /
+%APPDATA%\\MotorHub\\recordings when that folder is read-only. MT_RECORD_DIR overrides it. Loaded recordings go through the same analysis as live data.
+"""
+import csv
+import functools
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import time
+
+import protocol
+import store as S
+
+FORMAT = "MotorHub recording v1"
+# (csv column, compact sample key, meaning, decimals); time_s is written from the sample's "t"
+COLUMNS = [
+    ("time_s", "t", "seconds since the recording started (paused time is skipped)", 3),
+    ("lap", "lap", "lap number (event race) or attempt number (time attack / autocross); empty outside races", 0),
+    ("speed_kmh", "spd", "speed, km/h", 2),
+    ("rpm", "rpm", "engine rpm", 0),
+    ("max_rpm", "maxrpm", "engine rev limit, rpm", 0),
+    ("gear", "gear", "gear: negative = reverse, 0 = neutral", 0),
+    ("max_gear", "maxgear", "number of forward gears", 0),
+    ("throttle", "thr", "throttle pedal 0..1", 3),
+    ("brake", "brk", "brake pedal 0..1", 3),
+    ("steering", "str", "steering -1 (left) .. 1 (right)", 3),
+    ("handbrake", "hb", "handbrake 0/1", 0),
+    ("flags", "f1", "status bits, see flag_bits", 0),
+    ("flags2", "f2", "more status bits, see flag_bits", 0),
+    ("accel_fwd_ms2", "ax", "acceleration forward (+) / braking (-), m/s^2; divide by 9.81 for g", 3),
+    ("accel_right_ms2", "ay", "sideways acceleration, m/s^2 (+ = to the right)", 3),
+    ("accel_up_ms2", "az", "vertical acceleration, m/s^2", 3),
+    ("yaw_rate_rads", "yaw", "turning rate around the vertical axis, rad/s", 4),
+    ("power_kw", "kw", "engine power, kW", 2),
+    ("torque_nm", "nm", "engine torque, N*m", 1),
+    ("boost_bar", "boost", "turbo boost, bar", 3),
+    ("coolant_c", "cool", "coolant temperature, C", 1),
+    ("fuel_rate_lph", "fuel_lph", "fuel use, litres per hour", 2),
+    ("fuel_l", "fuel", "fuel in the tank, litres (kWh for electric)", 2),
+    ("engine_damage", "edmg", "engine damage 0..1", 4),
+    ("mass_kg", "mass", "vehicle mass incl. cargo and trailers, kg", 0),
+]
+POSITION = [("x_m", "world position x, m"), ("y_m", "world position y, m"), ("z_m", "world position z, m")]
+# per wheel, written as <wheel label>_<suffix>, e.g. FL_tire_c; index into the compact sample's wheel tuple
+WHEEL = [
+    ("slip_ratio", "wheel slip ratio (+ spinning, - locking)", 3),
+    ("slip_angle_deg", "tire slip angle, degrees", 2),
+    ("susp", "suspension travel 0 (fully extended) .. 1 (fully compressed)", 3),
+    ("tire_c", "tire temperature, C", 1),
+    ("brake_c", "brake temperature, C", 0),
+    ("load_n", "vertical load on the tire, N", 0),
+    ("contact", "tire touching the ground 0/1", 0),
+    ("tire_damage", "tire wear/damage 0..1", 4),
+]
+INTS = {"lap", "rpm", "max_rpm", "gear", "max_gear", "handbrake", "flags", "flags2", "mass_kg"}
+
+
+def app_dir():
+    """The folder the program lives in: next to motortown.exe / motortown, or the project folder (above bin/)."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@functools.cache
+def data_dir():
+    """Where layouts.json and recordings/ are kept: next to the program, so the whole app is one
+    portable folder. Falls back to a per-user folder when that one is read-only (e.g. Program Files)."""
+    d = app_dir()
+    try:   # really write: on Windows os.access ignores folder permissions (Program Files says "writable")
+        tempfile.TemporaryFile(dir=d).close()
+        return d
+    except OSError:
+        pass
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    elif sys.platform == "darwin":
+        base = os.path.expanduser("~/Library/Application Support")
+    else:
+        base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(base, "MotorHub")
+
+
+def default_dir():
+    return os.environ.get("MT_RECORD_DIR") or os.path.join(data_dir(), "recordings")
+
+
+def _num(v, d):
+    return "" if v is None else (int(round(v)) if d == 0 else round(v, d))
+
+
+class Recorder:
+    """Writes samples as they arrive. Store.ingest calls write() under the store lock."""
+
+    def __init__(self, store, root=None):
+        self.store, self.root = store, root or default_dir()
+        p = store.latest or {}
+        tag = re.sub(r"[^A-Za-z0-9_-]+", "-", p.get("vehicle_key") or "")[:40]
+        self.name = time.strftime("%Y-%m-%d_%H%M%S") + (f"_{tag}" if tag else "")
+        self.dir = os.path.join(self.root, self.name)
+        os.makedirs(self.dir)
+        self.started, self.wall0 = time.strftime("%Y-%m-%d %H:%M:%S"), time.time()
+        self.t0 = None
+        self.files = {}          # run id -> [file, csv writer, samples]
+        self.runs = {}           # run id -> run dict (as the store has it)
+        self.lap_start = len(store.laps)
+        self.write_session()
+        S.log("recording to", self.dir)
+
+    def write(self, run, s, p):
+        if self.t0 is None:
+            self.t0 = s["t"]
+        f = self.files.get(run["id"])
+        if f is None:
+            labels = run["layout"]["labels"]
+            fh = open(os.path.join(self.dir, f"run{run['id']:02d}.csv"), "x", newline="", encoding="utf-8", buffering=1)   # line by line: survives a kill
+            w = csv.writer(fh)
+            w.writerow([c[0] for c in COLUMNS] + [c[0] for c in POSITION] +
+                       [f"{lab}_{c[0]}" for lab in labels for c in WHEEL])
+            f = self.files[run["id"]] = [fh, w, 0]
+            self.runs[run["id"]] = run
+            self.write_session()
+        row = [_num(s["t"] - self.t0 if k == "t" else s[k], d) for _, k, _, d in COLUMNS]
+        row += [round(c / 100, 2) for c in p["position_cm"]]
+        row += [_num(x[i], WHEEL[i][2]) for x in s["w"] for i in range(len(WHEEL))]
+        f[1].writerow(row)
+        f[2] += 1
+
+    def info(self):
+        size = sum(os.path.getsize(os.path.join(self.dir, n)) for n in os.listdir(self.dir))
+        return {"name": self.name, "folder": self.dir, "seconds": round(time.time() - self.wall0),
+                "size_mb": round(size / 1e6, 2), "samples": sum(f[2] for f in self.files.values())}
+
+    def write_session(self, ended=None, summaries=None):
+        laps = [l for l in self.store.laps[self.lap_start:] if l["run"] in self.runs]
+        doc = {
+            "format": FORMAT,
+            "about": "Motor Town telemetry recorded by MotorHub. One CSV per run (a run = one vehicle and setup, "
+                     "named by the driver with a label and notes). 20 rows per second; paused time is not recorded.",
+            "started": self.started, "ended": ended,
+            "game_protocol": ".".join(map(str, (self.store.latest or {}).get("version", ()))) or None,
+            "runs": [{
+                "id": run["id"], "file": f"run{run['id']:02d}.csv", "label": run["label"], "notes": run["notes"],
+                "vehicle_name": run["vehicle_name"], "vehicle_key": run["vehicle_key"],
+                "samples": self.files[run["id"]][2] if run["id"] in self.files else 0,
+                "wheels": [{"label": lab, "forward_m": round(f, 2), "right_m": round(r, 2)}
+                           for lab, (f, r) in zip(run["layout"]["labels"], run["wheel_pos"])],
+                **({"summary": summaries[run["id"]]} if summaries and run["id"] in summaries else {}),
+            } for run in self.runs.values()],
+            "laps": laps,
+            "columns": {**{c[0]: c[2] for c in COLUMNS}, **dict(POSITION),
+                        **{f"<wheel>_{c[0]}": c[1] for c in WHEEL}},
+            "flag_bits": {"flags": {hex(k): v for k, v in protocol.FLAGS.items()},
+                          "flags2": {hex(k): v for k, v in protocol.FLAGS2.items()}},
+        }
+        tmp = os.path.join(self.dir, "session.json.tmp")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, indent=2)
+        os.replace(tmp, os.path.join(self.dir, "session.json"))
+
+    def close(self):
+        """Called by Store.stop_recording with the store lock released."""
+        for f in self.files.values():
+            f[0].close()
+        summaries = {}
+        rec = load(self.dir)
+        for run in rec.runs:
+            data, info = rec.select(run=run["id"])
+            if data:
+                a = S.analyze(data, info)
+                a.get("engine", {}).pop("full_throttle_power_curve_rpm_kw_nm", None)
+                summaries[run["id"]] = a
+        self.write_session(ended=time.strftime("%Y-%m-%d %H:%M:%S"), summaries=summaries)
+        _cache.pop(self.dir, None)
+        S.log("recording saved:", self.dir)
+        return self.info()
+
+
+# ---------------- reading back ----------------
+
+_cache = {}
+_cache_lock = threading.Lock()
+
+
+def list_all(root=None):
+    root = root or default_dir()
+    out = []
+    for name in sorted(os.listdir(root), reverse=True) if os.path.isdir(root) else []:
+        d = os.path.join(root, name)
+        try:
+            with open(os.path.join(d, "session.json"), encoding="utf-8") as f:
+                doc = json.load(f)
+        except (OSError, ValueError):
+            continue
+        out.append({"name": name, "started": doc.get("started"), "ended": doc.get("ended"),
+                    "size_mb": round(sum(os.path.getsize(os.path.join(d, n)) for n in os.listdir(d)) / 1e6, 2),
+                    "runs": [{"id": r["id"], "label": r["label"], "notes": r["notes"], "vehicle": r["vehicle_name"],
+                              "seconds": round(r["samples"] * S.KEEP_INTERVAL_S)} for r in doc.get("runs", [])],
+                    "laps": doc.get("laps", [])})
+    return out
+
+
+def path_of(name, root=None):
+    """Folder of a recording by name; only names directly inside the recordings folder."""
+    if not name or os.path.basename(name) != name or name.startswith("."):
+        raise ValueError("bad recording name")
+    d = os.path.join(root or default_dir(), name)
+    if not os.path.isfile(os.path.join(d, "session.json")):
+        raise ValueError(f"no recording named {name}")
+    return d
+
+
+def load(d):
+    """A Store holding a recording's samples, runs and laps, so select/run_list/analyze work on it."""
+    key = os.path.join(d, "session.json")
+    stamp = max(os.path.getmtime(os.path.join(d, n)) for n in os.listdir(d))
+    with _cache_lock:
+        hit = _cache.get(d)
+        if hit and hit[0] == stamp:
+            return hit[1]
+    with open(key, encoding="utf-8") as f:
+        doc = json.load(f)
+    st = S.Store(history_s=10 ** 8)
+    st.laps = list(doc.get("laps", []))
+    for r in doc.get("runs", []):
+        wheels = [{"local_forward_m": w["forward_m"], "local_right_m": w["right_m"]} for w in r["wheels"]]
+        labels = [w["label"] for w in r["wheels"]]
+        st.runs.append({"id": r["id"], "label": r["label"], "notes": r["notes"], "vehicle_key": r["vehicle_key"],
+                        "vehicle_name": r["vehicle_name"], "layout": S.make_layout(wheels),
+                        "wheel_pos": [(w["forward_m"], w["right_m"]) for w in r["wheels"]],
+                        "started_at": doc.get("started", "")})
+        try:
+            fh = open(os.path.join(d, r["file"]), newline="", encoding="utf-8")
+        except OSError:
+            continue
+        with fh:
+            for row in csv.DictReader(fh):
+                try:
+                    s = {k: (int(row[c]) if c in INTS else float(row[c])) if row[c] != "" else None
+                         for c, k, _, _ in COLUMNS}
+                    s["w"] = [tuple(int(row[f"{lab}_{c}"]) if c == "contact" else float(row[f"{lab}_{c}"])
+                                    for c, _, _ in WHEEL) for lab in labels]
+                except (KeyError, ValueError, TypeError):
+                    continue                     # a half-written last line while recording
+                s["run"] = r["id"]
+                st.samples.append(s)
+    st.samples = type(st.samples)(sorted(st.samples, key=lambda s: s["t"]), maxlen=st.samples.maxlen)
+    with _cache_lock:
+        _cache[d] = (stamp, st)
+    return st

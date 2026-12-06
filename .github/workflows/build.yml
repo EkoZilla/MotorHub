@@ -1,0 +1,27 @@
+# Builds the standalone app for Linux and Windows (PyInstaller builds only for the OS it runs on).
+# Run it from the Actions tab, or push a tag like v1.0. Download the results from the run's artifacts.
+name: build
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, windows-latest]   # older Ubuntu = older glibc = runs on more Linux systems
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pyinstaller
+      - run: python bin/test_connector.py
+        env:
+          MT_DASH: "0"
+      - run: python bin/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: motortown-${{ runner.os }}
+          path: dist/*
