@@ -32,10 +32,10 @@ for a browser). Claude connects through MCP (Model Context Protocol) using the s
 ![Dashboard with the Fortem: tires and brakes, rev cluster with shift lights, pedals, chart, track map](docs/screenshots/dashboard.png)
 
 **Any wheel count: Longhorn Semi with a trailer**
-![Dashboard with the Longhorn Semi: ten wheels on three axles with dual rear wheels](docs/screenshots/semi.png)
+![Dashboard with the Longhorn Semi: ten wheels on three axles with dual rear wheels, Tires panel made taller](docs/screenshots/semi.png)
 
-**Recording, setup A/B and analysis**
-![Lap times, runs labelled stock and softer rear springs, their comparison, and the analysis](docs/screenshots/analysis.png)
+**Tunes dashboard: setup A/B and analysis**
+![Tunes dashboard: runs labelled stock and softer rear springs, their comparison, and the analysis](docs/screenshots/analysis.png)
 
 </details>
 
