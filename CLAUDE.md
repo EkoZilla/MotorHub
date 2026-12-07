@@ -7,12 +7,13 @@ Python MCP server + local web dashboard for Motor Town: Behind The Wheel UDP tel
 MotorHub.sh, MotorHub.bat   start from source (bin/motortown.py; ./venv if present). The README points to these names
 README.md LICENSE requirements.txt CLAUDE.md
 bin/                        the whole program and nothing else (code, bundled data files, build.py, test_connector.py)
+docs/GUIDE.md               the in-depth user guide (README keeps only what it is, what it does, quick setup)
 docs/screenshots/           README pictures
 .github/workflows/          build for Linux + Windows
 layouts.json settings.json recordings/   written by the app next to the program, gitignored
 ```
 Where new things go: Python code or a data file built into the app -> bin/ (data files also into DATA in bin/build.py);
-README pictures/docs -> docs/; anything the app writes -> next to the program via recording.data_dir(), add to .gitignore; CI -> .github/workflows/.
+README pictures and in-depth docs -> docs/ (user how-to goes into docs/GUIDE.md, not README); anything the app writes -> next to the program via recording.data_dir(), add to .gitignore; CI -> .github/workflows/.
 
 ## Files in bin/
 - motortown.py: the single entry point (also the built app): no args = the app (dashboard in its own window), --dashboard, --mcp, --simulate
