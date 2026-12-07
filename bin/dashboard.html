@@ -1202,9 +1202,10 @@ function showUpdate() {
     `<h3>${esc(n.version)}<span>${esc(n.date)}</span></h3>` + (md(n.text) || '<p class="dim">No notes for this version.</p>')).join('');
   dlg.showModal();
 }
-$('upddlg').addEventListener('close', () => { if (newRel) localStorage.setItem('mh.updSeen', newRel.version); });
-$('updlater').onclick = () => $('upddlg').close();
-$('upddl').onclick = () => { post('/api/app', {do: 'releases'}).catch(() => {}); $('upddlg').close(); };
+const updSeen = () => { if (newRel) localStorage.setItem('mh.updSeen', newRel.version); };
+$('upddlg').addEventListener('close', updSeen);   // also Esc
+$('updlater').onclick = () => { updSeen(); $('upddlg').close(); };
+$('upddl').onclick = () => { updSeen(); post('/api/app', {do: 'releases'}).catch(() => {}); $('upddlg').close(); };
 $('updbtn').onclick = showUpdate;
 $('guidebtn').onclick = e => {   // the app window opens it in the system browser; a normal browser follows the link
   if ($('appnav').hidden) return;
