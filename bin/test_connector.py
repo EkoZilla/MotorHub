@@ -139,6 +139,8 @@ def test_update_check():
     assert up["version"] == "v0.3.0" and up["url"] == "u/v0.3.0" and [n["version"] for n in up["notes"]] == ["v0.3.0", "v0.2.0"], up
     assert up["notes"][1] == {"version": "v0.2.0", "date": "2027-01-02", "text": "notes v0.2.0"}
     assert app.pick_update([rel("v0.1.0")], "0.1.0") is None and app.pick_update([], "0.1.0") is None
+    came = app.pick_update([rel("v0.3.0"), rel("v0.2.0"), rel("v0.1.5"), rel("v0.1.0")], "0.1.0", upto="0.2.0")   # updated 0.1.0 -> 0.2.0
+    assert [n["version"] for n in came["notes"]] == ["v0.2.0", "v0.1.5"], came
     print("update check ok")
 
 
@@ -212,6 +214,19 @@ def test_listen_setting():
     print("listen setting ok")
 
 
+def test_version():                                # after test_layouts: settings.json in its temp folder
+    import app
+    app.save_settings(version="0.0.1"); app.updated = None
+    app.note_version()                            # first start after updating from 0.0.1
+    assert app.updated == {"from": "0.0.1", "version": S.VERSION, "notes": []}, app.updated
+    assert app.action("seen_updated")["ok"] and app.updated is None and app.load_settings()["version"] == S.VERSION
+    app.note_version()
+    assert app.updated is None                    # shown once only
+    app.save_settings(version="99.0.0"); app.note_version()   # an older version again: no notice, just remember
+    assert app.updated is None and app.load_settings()["version"] == S.VERSION
+    print("version memory ok")
+
+
 def test_log():                                    # after test_layouts: MotorHub/logs goes to its temp folder
     import faulthandler
     hooks = sys.excepthook, threading.excepthook
@@ -242,4 +257,5 @@ if __name__ == "__main__":
     test_layouts()
     test_log()
     test_listen_setting()
+    test_version()
     test_update_check()

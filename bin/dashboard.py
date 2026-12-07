@@ -122,6 +122,7 @@ def make_handler(store):
                 if u.path == "/api/app":     # running as the app (window), so its App menu works
                     app = sys.modules.get("app")
                     return self._send(200, {"app": bool(app), "version": S.VERSION, "update": app and app.update,
+                                            "updated": app and app.updated, "checked": app and app.checked,
                                             "settings": app and app.settings_info()})
                 if u.path == "/api/runs":
                     return self._send(200, self._src(q).run_list())

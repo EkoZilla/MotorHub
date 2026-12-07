@@ -19,6 +19,7 @@ header{position:sticky;top:0;z-index:5;display:flex;gap:.7rem;align-items:center
 header h1{display:flex;align-items:baseline;gap:.6rem;margin:0 .6rem 0 .2rem;font:800 1.15rem system-ui,sans-serif;letter-spacing:.01em;color:var(--txt)}
 header h1 i{font-style:normal}header h1 b{color:var(--cy);font-weight:800}
 header h1 span{font:500 .8rem system-ui,sans-serif;color:var(--dim);letter-spacing:0}
+header h1 small{font:600 .72rem var(--mono);color:var(--quiet);letter-spacing:0}
 .pill{padding:.1rem .7rem;border-radius:3px;font:.85rem var(--mono);background:var(--well);border:1px solid var(--line);color:var(--dim)}
 .rec{background:var(--well);color:var(--bad);border:1px solid var(--bad);padding:.1rem .8rem;font:600 .85rem var(--mono);letter-spacing:0}
 .rec.on{background:var(--bad);color:#05070d}
@@ -85,6 +86,7 @@ body.mini #collapse{margin-left:auto;margin-right:auto}body.mini #collapse svg{t
 .pagebar h2{margin:0 .9rem 0 0;font:750 1.6rem/1.1 system-ui,sans-serif;letter-spacing:-.01em}
 .tb{display:inline-flex;align-items:center;gap:.4rem;padding:.38rem .85rem;border-radius:5px;font:600 .88rem system-ui,sans-serif;letter-spacing:0}
 .tb svg{width:1.05rem;height:1.05rem;flex:none}
+.tb[hidden]{display:none}
 .tb.ghost{background:var(--well);color:#c3cfe6;border:1px solid var(--line)}
 .tb.ghost:hover{border-color:#2c3d60;color:var(--txt)}
 .tb.ghost.on{background:rgba(34,211,238,.12);border-color:var(--cy);color:var(--cy)}
@@ -92,6 +94,7 @@ body.mini #collapse{margin-left:auto;margin-right:auto}body.mini #collapse svg{t
 .tb.danger:hover{border-color:var(--bad);color:var(--bad)}
 /* Settings page (App menu): replaces the dashboard while open */
 body.settings .pagebar,body.settings #grid,body.settings #empty{display:none}
+#setver{margin:-.6rem 0 1rem}
 #settings h2{margin:.1rem 0 1rem;font:750 1.6rem/1.1 system-ui,sans-serif;letter-spacing:-.01em}
 .set{max-width:46rem;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--cy);border-radius:4px;padding:1rem 1.2rem}
 .set h3{margin:0 0 .2rem;font:650 1.1rem system-ui,sans-serif;color:var(--txt);letter-spacing:0;text-transform:none}
@@ -287,7 +290,7 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
 </head>
 <body>
 <header id="top">
-  <h1><i>Motor<b>Hub</b></i><span>Motor Town telemetry</span></h1>
+  <h1><i>Motor<b>Hub</b></i><small id="ver"></small><span>Motor Town telemetry</span></h1>
   <span id="conn" class="pill bad">no data</span>
   <span id="paused" class="pill warn" hidden>paused</span>
   <span class="pill" id="pk">0 pkts</span>
@@ -338,6 +341,7 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
   <div id="grid"></div>
   <div id="settings" hidden>
     <h2>Settings</h2>
+    <p class="dim" id="setver"></p>
     <form class="set" id="setform">
       <h3>Receive game data on</h3>
       <p>Where MotorHub listens for Motor Town's telemetry (UDP port <span id="setport">33330</span>). The change works right away and is kept for the next start.</p>
@@ -1169,11 +1173,13 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--hdr', $('
 // App menu: only when MotorHub runs as the app (its own window), not for a dashboard served by Claude's connector
 // the update check runs in the background at start, so ask again a little later
 const appInfo = () => fetch('/api/app').then(r => r.json()).then(d => {
-  $('appnav').hidden = !d.app; document.querySelector('header h1').title = 'MotorHub ' + d.version;
+  $('appnav').hidden = !d.app; $('ver').textContent = 'v' + d.version;
+  $('setver').textContent = `You're running MotorHub v${d.version}.` + (d.update ? ` ${d.update.version} is out.` : '');
+  if (d.updated && d.checked) showRel('updated', d.updated);   // first start after an update: what came with it, once
   if (d.update) {
     const u = $('updbtn'); u.hidden = false; u.textContent = `MotorHub ${d.update.version} is out (you have ${d.version})`;
     u.title = "See what's new"; newRel = {...d.update, have: d.version};
-    if (localStorage.getItem('mh.updSeen') !== newRel.version) showUpdate();   // the popup once per new release
+    if (localStorage.getItem('mh.updSeen') !== newRel.version) showRel('new', newRel);   // the popup once per new release
   }
 }).catch(() => {});
 appInfo(); setTimeout(appInfo, 15000);
@@ -1193,20 +1199,29 @@ function md(t) {
   }
   return (out + (list ? '</ul>' : '')).replace(/<h4>[^<]*<\/h4>(?=<h4>|$)/g, '');   // a heading whose content was a code block
 }
-function showUpdate() {
+let dlgMode = null;   // 'new': a newer release is out; 'updated': this version was just installed
+function showRel(mode, rel) {
   const dlg = $('upddlg');
-  if (!newRel || dlg.open) return;
-  $('updtitle').textContent = `MotorHub ${newRel.version} is out`;
-  $('updsub').textContent = `You have ${newRel.have}. Here's what's new:`;
-  $('updnotes').innerHTML = (newRel.notes || []).map(n =>
-    `<h3>${esc(n.version)}<span>${esc(n.date)}</span></h3>` + (md(n.text) || '<p class="dim">No notes for this version.</p>')).join('');
+  if (!rel || dlg.open) return;
+  dlgMode = mode;
+  const v = esc(rel.version);
+  $('updtitle').textContent = mode === 'new' ? `MotorHub ${rel.version} is out` : `Updated to MotorHub ${rel.version}`;
+  $('updsub').textContent = mode === 'new' ? `You have ${rel.have}. Here's what's new:` : `You had ${rel.from}. Here's what changed:`;
+  $('updnotes').innerHTML = (rel.notes || []).map(n =>
+    `<h3>${esc(n.version)}<span>${esc(n.date)}</span></h3>` + (md(n.text) || '<p class="dim">No notes for this version.</p>')).join('') ||
+    `<p class="dim">The notes for ${v} couldn't be loaded. They are on the Releases page on GitHub.</p>`;
+  $('upddl').hidden = mode !== 'new'; $('updlater').textContent = mode === 'new' ? 'Later' : 'OK';
   dlg.showModal();
 }
-const updSeen = () => { if (newRel) localStorage.setItem('mh.updSeen', newRel.version); };
-$('upddlg').addEventListener('close', updSeen);   // also Esc
-$('updlater').onclick = () => { updSeen(); $('upddlg').close(); };
-$('upddl').onclick = () => { updSeen(); post('/api/app', {do: 'releases'}).catch(() => {}); $('upddlg').close(); };
-$('updbtn').onclick = showUpdate;
+const relSeen = () => {
+  if (dlgMode === 'new' && newRel) localStorage.setItem('mh.updSeen', newRel.version);
+  if (dlgMode === 'updated') post('/api/app', {do: 'seen_updated'}).catch(() => {});
+  dlgMode = null;
+};
+$('upddlg').addEventListener('close', relSeen);   // also Esc
+$('updlater').onclick = () => { relSeen(); $('upddlg').close(); };
+$('upddl').onclick = () => { relSeen(); post('/api/app', {do: 'releases'}).catch(() => {}); $('upddlg').close(); };
+$('updbtn').onclick = () => showRel('new', newRel);
 $('guidebtn').onclick = e => {   // the app window opens it in the system browser; a normal browser follows the link
   if ($('appnav').hidden) return;
   e.preventDefault();

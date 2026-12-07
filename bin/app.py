@@ -39,7 +39,9 @@ GUIDE = f"https://github.com/{REPO}/blob/main/docs/GUIDE.md"
 store = sim = claude = None   # sim and claude: processes started from the dashboard, stopped when the app closes
 
 
-update = None              # newer release on GitHub: {"version", "url"}, found at start
+update = None              # newer release on GitHub: {"version", "url", "notes"}, found at start
+updated = None             # first start after an update: {"from", "version", "notes"} until shown
+checked = False            # the update check has finished (or failed)
 SETTINGS = "settings.json"  # the app's Settings page (listen address), next to layouts.json
 _settings_lock = threading.Lock()
 
@@ -109,10 +111,11 @@ def newer(tag, cur):
     return v(tag) > v(cur)
 
 
-def pick_update(releases, cur):
-    """From GitHub's release list (newest first): the newest release above `cur`, with the notes of every
-    release in between, so someone who skipped versions sees all that changed. None if up to date."""
-    new = [r for r in releases if not r.get("draft") and not r.get("prerelease") and newer(r.get("tag_name", ""), cur)]
+def pick_update(releases, cur, upto=None):
+    """From GitHub's release list (newest first): the newest release above `cur` (and not above `upto`), with
+    the notes of every release in between, so someone who skipped versions sees all that changed. None if none."""
+    new = [r for r in releases if not r.get("draft") and not r.get("prerelease") and newer(r.get("tag_name", ""), cur)
+           and not (upto and newer(r.get("tag_name", ""), upto))]
     if not new:
         return None
     return {"version": new[0]["tag_name"], "url": new[0]["html_url"],
@@ -120,17 +123,35 @@ def pick_update(releases, cur):
                        "text": (r.get("body") or "")[:20000]} for r in new[:10]]}
 
 
+def note_version():
+    """At start: remember this version in settings.json. Started for the first time after an update: keep
+    `updated` until the dashboard has shown "Updated to vX" (then do=seen_updated saves the version)."""
+    global updated
+    last = load_settings().get("version")
+    if isinstance(last, str) and newer(S.VERSION, last):
+        updated = {"from": last, "version": S.VERSION, "notes": []}
+        S.log(f"updated from {last} to {S.VERSION}")
+    elif last != S.VERSION:            # first start ever, or an older version again
+        save_settings(version=S.VERSION)
+
+
 def check_update():
-    """Once at start: is there a newer MotorHub release, and what's in it? Offline or no release: nothing happens."""
-    global update
+    """Once at start: is there a newer MotorHub release, and what's in it? Also the notes of what came with
+    this version after an update. Offline or no release: nothing happens."""
+    global update, checked
     try:
         req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases?per_page=20", headers={"User-Agent": "MotorHub"})
         with urllib.request.urlopen(req, timeout=10) as r:
-            update = pick_update(json.load(r), S.VERSION)
+            releases = json.load(r)
+        update = pick_update(releases, S.VERSION)
         if update:
             S.log("new MotorHub release:", update["version"])
+        if updated:
+            updated["notes"] = (pick_update(releases, updated["from"], upto=S.VERSION) or {}).get("notes", [])
     except Exception as e:
         S.log("update check skipped:", e)
+    finally:
+        checked = True
 
 
 def claude_cmd():
@@ -172,7 +193,7 @@ def cleanup():
 
 def action(do, body=None):
     """Buttons in the dashboard's App menu."""
-    global sim, claude
+    global sim, claude, updated
     if do == "folder":            # show the MotorHub folder (or dashboards/, logs/) in the file manager
         sub = (body or {}).get("sub") or ""
         if sub not in ("", dashboard.EXPORTS, "logs"):
@@ -203,6 +224,10 @@ def action(do, body=None):
             dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)
         claude = subprocess.Popen(cmd, **io)
         return {"ok": True, "message": "Claude opened in a terminal window."}
+    if do == "seen_updated":
+        save_settings(version=S.VERSION)
+        updated = None
+        return {"ok": True}
     if do == "guide":
         webbrowser.open(GUIDE)
         return {"ok": True, "message": "Opened the guide in your browser."}
@@ -274,6 +299,7 @@ def main():
         S.log("telemetry port busy, opening the running MotorHub:", e)
     else:
         atexit.register(cleanup)
+        note_version()
         threading.Thread(target=check_update, daemon=True).start()
         if not dashboard.start(store):
             sys.exit("The dashboard port is taken by another program.")
