@@ -21,8 +21,8 @@ def main():
         import simulate
         simulate.main()
     elif cmd == "":
-        import launcher
-        launcher.main()
+        import app
+        app.main()
     else:
         sys.exit(__doc__)
 

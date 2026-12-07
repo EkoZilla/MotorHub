@@ -97,7 +97,7 @@ def make_handler(store):
                 if u.path == "/api/layouts":
                     return self._send(200, load_layouts())
                 if u.path == "/api/app":     # running as the app (window), so its App menu works
-                    app = sys.modules.get("launcher")
+                    app = sys.modules.get("app")
                     return self._send(200, {"app": bool(app), "version": S.VERSION, "update": app and app.update,
                                             "settings": app and app.settings_info()})
                 if u.path == "/api/runs":
@@ -145,9 +145,9 @@ def make_handler(store):
                     save_layouts(body)
                     return self._send(200, {"saved": True})
                 if path == "/api/app":
-                    if "launcher" not in sys.modules:
+                    if "app" not in sys.modules:
                         return self._send(404, {"error": "only in the MotorHub app"})
-                    return self._send(200, sys.modules["launcher"].action(body.get("do"), body))
+                    return self._send(200, sys.modules["app"].action(body.get("do"), body))
                 if path == "/api/record":
                     on = bool(body.get("on"))
                     return self._send(200, {"recording": store.start_recording() if on else None,

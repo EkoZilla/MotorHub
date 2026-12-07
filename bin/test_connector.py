@@ -131,9 +131,9 @@ def test_recording():
 
 
 def test_update_check():
-    import launcher
-    assert launcher.newer("v0.2.0", "0.1.0") and launcher.newer("v0.10.0", "0.9.9") and launcher.newer("v1.0", "0.9.9")
-    assert not launcher.newer("v0.1.0", "0.1.0") and not launcher.newer("v0.0.9", "0.1.0")
+    import app
+    assert app.newer("v0.2.0", "0.1.0") and app.newer("v0.10.0", "0.9.9") and app.newer("v1.0", "0.9.9")
+    assert not app.newer("v0.1.0", "0.1.0") and not app.newer("v0.0.9", "0.1.0")
     print("update check ok")
 
 
@@ -167,11 +167,11 @@ def test_layouts():
 
 def test_listen_setting():
     import socket
-    import launcher                               # after test_layouts: settings.json goes to its temp folder
+    import app                               # after test_layouts: settings.json goes to its temp folder
     st = S.Store()
     st.receiver = S.Receiver(st, port=33378)
     st.receiver.start()
-    launcher.store = st
+    app.store = st
 
     def hit():                                    # a junk datagram to the port: counted as rejected if received
         n = st.bad_count
@@ -182,15 +182,15 @@ def test_listen_setting():
                 return True
             time.sleep(0.05)
     assert hit()
-    assert not launcher.listen("192.168.1.999")["ok"] and not launcher.listen("game pc")["ok"]
+    assert not app.listen("192.168.1.999")["ok"] and not app.listen("game pc")["ok"]
     assert hit() and st.receiver.bind == "127.0.0.1"
-    r = launcher.listen("203.0.113.7")                # the game PC: any network, only that sender
-    assert r["ok"] and st.receiver.bind == "0.0.0.0" and launcher.load_settings() == {"bind": "0.0.0.0", "only": "203.0.113.7"}, r
+    r = app.listen("203.0.113.7")                # the game PC: any network, only that sender
+    assert r["ok"] and st.receiver.bind == "0.0.0.0" and app.load_settings() == {"bind": "0.0.0.0", "only": "203.0.113.7"}, r
     assert not hit()                              # from 127.0.0.1: ignored
-    r = launcher.listen("0.0.0.0")
-    assert r["ok"] and r["settings"]["only"] is None and launcher.load_settings() == {"bind": "0.0.0.0", "only": None}, r
+    r = app.listen("0.0.0.0")
+    assert r["ok"] and r["settings"]["only"] is None and app.load_settings() == {"bind": "0.0.0.0", "only": None}, r
     assert hit() and st.receiver.is_alive()       # same receiver thread, new socket
-    assert launcher.listen("localhost")["ok"] and launcher.load_settings()["bind"] == "127.0.0.1" and hit()
+    assert app.listen("localhost")["ok"] and app.load_settings()["bind"] == "127.0.0.1" and hit()
     print("listen setting ok")
 
 
