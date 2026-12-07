@@ -5,6 +5,12 @@ game already sends out (speed, engine, pedals, every wheel, weather, races and m
 into a live dashboard, saved recordings and setup analysis. It runs on your PC, needs no mod and
 nothing installed, and only reads data: it can't change anything in the game.
 
+**[Quick setup](#quick-setup)** · **[📖 Full guide](docs/GUIDE.md)** · **[Download](https://github.com/EkoZilla/MotorHub/releases)**
+
+> [!TIP]
+> The **[Full guide](docs/GUIDE.md)** covers everything beyond the quick setup: the game on another
+> PC or console, your own dashboards, Claude, recordings, updates, running from source and building.
+
 ## What it does
 - **Live dashboard** in its own window: rpm with shift lights, gear, speed, pedals, fuel, warning
   lamps, G-force, a track map, and tire and brake temperatures for every wheel, laid out per axle for
@@ -66,8 +72,9 @@ Then **get in the driver's seat**. The game only sends data while you are drivin
 sitting as a passenger, menus and pause send nothing, so the dashboard shows "waiting for game" or
 "stream stopped" until you drive again. That is normal, not an error.
 
-Game on another PC or console, Claude, recordings, your own dashboards, running from source and
-building: see the **[full guide](docs/GUIDE.md)**.
+> [!TIP]
+> **Next:** the **[Full guide](docs/GUIDE.md)** for the game on another PC or console, Claude,
+> recordings, your own dashboards, running from source and building.
 
 ## License
 GPL-3.0, see `LICENSE`.
