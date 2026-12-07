@@ -10,7 +10,7 @@ bin/                        the whole program and nothing else (code, bundled da
 docs/GUIDE.md               the in-depth user guide (README keeps only what it is, what it does, quick setup)
 docs/screenshots/           README pictures
 .github/workflows/          build for Linux + Windows
-layouts.json settings.json recordings/   written by the app next to the program, gitignored
+layouts.json settings.json recordings/ dashboards/   written by the app next to the program, gitignored
 ```
 Where new things go: Python code or a data file built into the app -> bin/ (data files also into DATA in bin/build.py);
 README pictures and in-depth docs -> docs/ (user how-to goes into docs/GUIDE.md, not README); anything the app writes -> next to the program via recording.data_dir(), add to .gitignore; CI -> .github/workflows/.
@@ -40,7 +40,7 @@ Build: `./venv/bin/pip install pyinstaller && ./venv/bin/python bin/build.py` ->
 ## Rules / gotchas
 - Never print to stdout in server code: MCP stdio owns it. Log to stderr (store.log).
 - Read data files through store.resource(), never next to __file__: the built app unpacks them to a temp dir.
-- Data next to the program: layouts.json, settings.json and recordings/ (gitignored). Config is env vars (MT_PORT, MT_BIND, MT_FORWARD, MT_DASH_PORT, MT_DASH, MT_HISTORY_S, MT_RECORD_DIR).
+- Data next to the program: layouts.json, settings.json, recordings/ and dashboards/ (exports; POST /api/export, Import is client-side in dashboard.html importPage, which cleans foreign files) (gitignored). Config is env vars (MT_PORT, MT_BIND, MT_FORWARD, MT_DASH_PORT, MT_DASH, MT_HISTORY_S, MT_RECORD_DIR).
 - Recording CSV columns are defined once in recording.COLUMNS/WHEEL and map to Store._compact keys; add a compact field there too or it won't be recorded or reloaded.
 - Protocol spec is MotorTownTelemetryProtocol.md (not in this folder; copy it in). Offsets are from datagram byte 0, little-endian, no padding.
 - store.VERSION must match the release tag (v0.1.0 -> "0.1.0"): the app checks GitHub's latest EkoZilla/MotorHub release once at start (app.check_update) and the dashboard header warns when it's newer. No release or offline: no warning.

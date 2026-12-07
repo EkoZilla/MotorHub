@@ -27,6 +27,13 @@ The sidebar on the left lists your dashboards; the blue arrows at its bottom fol
   blue for the car, magenta for the session and analysis.
 - **New dashboard** makes an empty one; **Rename**, **Reset** and **Delete dashboard** are in edit mode.
 
+### Share dashboards
+- **Export** (top right of every dashboard) saves it as `dashboards/<name>.json` next to the app and
+  opens that folder. Send the file to anyone; exporting again with the same name overwrites it.
+- **Import dashboard** (sidebar) adds the dashboards from such a file under **Yours**. A `layouts.json`
+  from another MotorHub works too and brings all its dashboards. Panels this version doesn't know are
+  left out, and a name that's already taken gets a number.
+
 Layouts are saved in `layouts.json` (and App > Settings in `settings.json`) next to the app, so they survive browser changes and move with the folder.
 On a phone-sized screen the panels stack in one column and editing is off.
 

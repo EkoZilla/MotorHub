@@ -161,6 +161,14 @@ def cleanup():
 def action(do, body=None):
     """Buttons in the dashboard's App menu."""
     global sim, claude
+    if do == "folder":            # after Export: show the dashboards folder in the file manager
+        d = os.path.join(recording.data_dir(), dashboard.EXPORTS)
+        os.makedirs(d, exist_ok=True)
+        if WIN:
+            os.startfile(d)
+        else:
+            subprocess.Popen(["xdg-open", d], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return {"ok": True, "message": "Opened the dashboards folder."}
     if do == "listen":
         return listen((body or {}).get("bind"))
     if do == "simulate":

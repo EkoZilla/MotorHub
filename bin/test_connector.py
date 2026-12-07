@@ -162,6 +162,10 @@ def test_layouts():
         raise AssertionError("bad layouts accepted")
     except ValueError:
         pass
+    path = dashboard.export_dashboard({"name": "Drift/../x: 1", "icon": "grid", "items": doc["pages"][0]["items"]})
+    assert os.path.dirname(path) == os.path.join(d, "dashboards") and os.path.basename(path) == "Driftx 1.json", path
+    with open(path, encoding="utf-8") as f:
+        assert json.load(f)["motorhub"] == "dashboard"
     print("layouts ok")
 
 

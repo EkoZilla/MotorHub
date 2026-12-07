@@ -6,6 +6,7 @@ Binds to 127.0.0.1 only. Nothing leaves your machine.
 """
 import json
 import os
+import re
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,6 +17,7 @@ import store as S
 
 ALLOWED_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
 _save_lock = threading.Lock()     # saves can arrive in parallel; they share one temp file
+EXPORTS = "dashboards"           # exported dashboards, files to share, in the same folder
 LAYOUTS = "layouts.json"          # the user's dashboard pages and panel positions, next to the program (recording.data_dir())
 
 
@@ -37,6 +39,26 @@ def save_layouts(doc):
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(doc, f, indent=1)
         os.replace(tmp, os.path.join(d, LAYOUTS))
+
+
+def tilde(path):
+    """Path to show in the page: ~/... instead of the full home folder."""
+    home = os.path.expanduser("~")
+    return "~" + path[len(home):] if path.startswith(home + os.sep) else path
+
+
+def export_dashboard(doc):
+    """Save one dashboard as dashboards/<name>.json to share; the same name is overwritten. Returns the path."""
+    if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
+        raise ValueError("a dashboard needs an items list")
+    name = str(doc.get("name") or "Dashboard").strip()[:40]
+    d = os.path.join(recording.data_dir(), EXPORTS)
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, (re.sub(r"[^\w\- ]+", "", name).strip() or "Dashboard") + ".json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"motorhub": "dashboard", "version": 1, "name": name, "icon": str(doc.get("icon") or "grid")[:20],
+                   "items": doc["items"]}, f, indent=1)
+    return path
 
 
 def make_handler(store):
@@ -107,10 +129,7 @@ def make_handler(store):
                     with src.lock:
                         return self._send(200, list(src.laps))
                 if u.path == "/api/recordings":
-                    folder = store.record_dir or recording.default_dir()
-                    home = os.path.expanduser("~")
-                    if folder.startswith(home + os.sep):      # show ~/..., not the full home path
-                        folder = "~" + folder[len(home):]
+                    folder = tilde(store.record_dir or recording.default_dir())
                     return self._send(200, {"folder": folder,
                                             "current": store.recording_status(),
                                             "saved": recording.list_all(store.record_dir)})
@@ -136,14 +155,16 @@ def make_handler(store):
             if not self._host_ok() or "application/json" not in self.headers.get("Content-Type", ""):
                 return self._send(403, {"error": "forbidden"})
             path = urlparse(self.path).path
-            if path not in ("/api/mark", "/api/record", "/api/layouts", "/api/app"):
+            if path not in ("/api/mark", "/api/record", "/api/layouts", "/api/app", "/api/export"):
                 return self._send(404, {"error": "not found"})
             try:
-                n = min(int(self.headers.get("Content-Length", "0")), 262144 if path == "/api/layouts" else 4096)
+                n = min(int(self.headers.get("Content-Length", "0")), 262144 if path in ("/api/layouts", "/api/export") else 4096)
                 body = json.loads(self.rfile.read(n) or b"{}")
                 if path == "/api/layouts":
                     save_layouts(body)
                     return self._send(200, {"saved": True})
+                if path == "/api/export":
+                    return self._send(200, {"file": tilde(export_dashboard(body))})
                 if path == "/api/app":
                     if "app" not in sys.modules:
                         return self._send(404, {"error": "only in the MotorHub app"})

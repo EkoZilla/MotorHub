@@ -53,9 +53,10 @@ header{grid-column:1/-1}
 .navi.on{background:linear-gradient(90deg,rgba(34,211,238,.14),rgba(34,211,238,.03));color:var(--txt);font-weight:600}
 .navi.on svg{color:var(--cy);border-color:rgba(34,211,238,.55);box-shadow:0 0 .7rem rgba(34,211,238,.25)}
 .navi.on::before{content:'';position:absolute;left:-.4rem;top:.45rem;bottom:.45rem;width:3px;border-radius:0 2px 2px 0;background:var(--cy);box-shadow:0 0 .5rem var(--cy)}
-#newpage{margin-top:.35rem;color:var(--dim)}
-#newpage svg{background:none;border-style:dashed;color:var(--dim)}
-#newpage:hover,#newpage:hover svg{color:var(--cy)}
+#newpage{margin-top:.35rem}
+#newpage,#imppage{color:var(--dim)}
+#newpage svg,#imppage svg{background:none;border-style:dashed;color:var(--dim)}
+#newpage:hover,#newpage:hover svg,#imppage:hover,#imppage:hover svg{color:var(--cy)}
 #appnav{margin-top:auto}#appnav[hidden]+#collapse{margin-top:auto}
 #collapse{margin:.6rem .35rem .2rem auto;width:2.3rem;height:2.3rem;padding:0;display:grid;place-items:center;background:rgba(61,139,255,.08);border:1px solid rgba(61,139,255,.45);border-radius:50%;color:var(--spd);cursor:pointer}
 #collapse:hover{background:rgba(61,139,255,.2);border-color:var(--spd)}
@@ -63,6 +64,7 @@ header{grid-column:1/-1}
 body.mini #side{width:3.8rem}
 body.mini #side .navi span,body.mini .navhead{display:none}
 body.mini #pages .navhead+.navi,body.mini #newpage{margin-top:.5rem}
+#expbtn{margin-left:auto}
 body.mini #collapse{margin-left:auto;margin-right:auto}body.mini #collapse svg{transform:rotate(180deg)}
 .pagebar{position:relative;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin:.1rem 0 1rem}
 .pagebar h2{margin:0 .9rem 0 0;font:750 1.6rem/1.1 system-ui,sans-serif;letter-spacing:-.01em}
@@ -284,6 +286,8 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
 <nav id="side" aria-label="Dashboards">
   <div id="pages"></div>
   <button class="navi" id="newpage" title="New dashboard"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New dashboard</span></button>
+  <button class="navi" id="imppage" title="Add a dashboard from a file someone shared (.json)"><svg class="ico" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg><span>Import dashboard</span></button>
+  <input type="file" id="impfile" accept=".json,application/json" hidden>
   <div id="appnav" hidden>
     <div class="navhead">App</div>
     <button class="navi" data-do="simulate" title="Send 60 s of test data (not real game data)"><svg class="ico" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg><span>Send test data</span></button>
@@ -299,6 +303,7 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
     <h2 id="ptitle">Cockpit</h2>
     <button class="tb" id="addbtn" title="Add a panel to this dashboard"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add panel</button>
     <button class="tb ghost" id="editbtn" title="Move and resize panels"><svg class="ico" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg><span>Edit layout</span></button>
+    <button class="tb ghost" id="expbtn" title="Save this dashboard as a file to share"><svg class="ico" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 19h14"/></svg>Export</button>
     <span id="editbar" hidden>
       <button class="tb ghost" id="renamebtn">Rename</button>
       <button class="tb ghost" id="resetbtn">Reset</button>
@@ -1073,6 +1078,46 @@ $('newpage').onclick = () => {
   if (!editing) $('editbtn').click();
   $('addbtn').click();
 };
+// share dashboards: Export saves dashboards/<name>.json next to the app, Import adds the dashboards in a file
+const post = (url, body) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}).then(r => r.json());
+$('expbtn').onclick = async () => {
+  const P = page();
+  try {
+    const r = await post('/api/export', {name: P.name, icon: P.icon, items: P.items});
+    if (r.error) throw new Error(r.error);
+    flash({ok: true, message: `Saved ${r.file}. Send that file to share "${P.name}".`});
+    if (!$('appnav').hidden) post('/api/app', {do: 'folder'}).catch(() => {});
+  } catch (e) { flash({ok: false, message: `Export failed: ${e.message}`}); }
+};
+$('imppage').onclick = () => $('impfile').click();
+function importPage(raw) {   // a file from someone else: keep only known panels, sizes inside the grid, a new id and name
+  const n = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(+v) || 0)), items = [], seen = new Set();
+  for (const i of raw.items) {
+    if (!i || !PANELS[i.p] || seen.has(i.p)) continue;
+    seen.add(i.p);
+    const w = n(i.w, 2, COLS);
+    items.push(it(i.p, n(i.x, 0, COLS - w), n(i.y, 0, 999), w, n(i.h, 2, 60)));
+  }
+  settle(items);
+  const base = String(raw.name || '').trim().slice(0, 40) || 'Imported';
+  let name = base;
+  for (let k = 2; pages.some(p => p.name === name); k++) name = `${base} (${k})`;
+  const P = {id: 'd' + Date.now().toString(36) + pages.length, name, icon: NAV_ICON[raw.icon] ? raw.icon : 'grid', items};
+  pages.push(P);
+  return P;
+}
+$('impfile').onchange = async () => {
+  const f = $('impfile').files[0];
+  $('impfile').value = '';
+  if (!f) return;
+  let d = null;
+  try { if (f.size < 1e6) d = JSON.parse(await f.text()); } catch (e) {}
+  const list = d && d.motorhub === 'dashboard' ? [d] : Array.isArray(d?.pages) ? d.pages : [];   // one exported dashboard, or a whole layouts.json
+  const added = list.filter(p => p && Array.isArray(p.items)).map(importPage);
+  if (!added.length) return flash({ok: false, message: `${f.name} is not a MotorHub dashboard file.`});
+  cur = added[0].id; showSettings(false); render(); save();
+  flash({ok: true, message: added.length === 1 ? `Imported "${added[0].name}".` : `Imported ${added.length} dashboards.`});
+};
 $('collapse').onclick = () => {
   const mini = document.body.classList.toggle('mini');
   localStorage.setItem('mh.mini', mini ? '1' : '');
@@ -1098,9 +1143,12 @@ for (const b of document.querySelectorAll('#appnav .navi')) b.onclick = async ()
   try {
     msg = (await (await fetch('/api/app', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({do: b.dataset.do})})).json());
   } catch (e) { msg = {ok: false, message: 'MotorHub is not answering.'}; }
-  const m = $('appmsg'); m.textContent = msg.message || msg.error; m.className = 'pill ' + (msg.ok ? 'ok' : 'bad'); m.hidden = false;
-  clearTimeout(m.t); m.t = setTimeout(() => { m.hidden = true; }, 6000);
+  flash(msg);
 };
+function flash(msg) {   // short message in the header: App menu, export, import
+  const m = $('appmsg'); m.textContent = msg.message || msg.error; m.className = 'pill ' + (msg.ok ? 'ok' : 'bad'); m.hidden = false;
+  clearTimeout(m.t); m.t = setTimeout(() => { m.hidden = true; }, msg.ok ? 8000 : 10000);
+}
 
 // Settings page: where the game's data is received (POST /api/app do=listen)
 function showSettings(on) {
