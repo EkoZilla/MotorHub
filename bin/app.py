@@ -35,6 +35,7 @@ CLAUDE_UDP = 33331          # the app forwards every packet here for Claude's ow
 TERMINALS = (["konsole", "--nofork", "-e"], ["xterm", "-e"], ["gnome-terminal", "--wait", "--"])
 SYSTEM_LIBS = ("libgtk-3.so.0", "libwebkit2gtk-4.1.so.0", "libgobject-2.0.so.0")
 REPO = "EkoZilla/MotorHub"
+GUIDE = f"https://github.com/{REPO}/blob/main/docs/GUIDE.md"
 store = sim = claude = None   # sim and claude: processes started from the dashboard, stopped when the app closes
 
 
@@ -108,16 +109,26 @@ def newer(tag, cur):
     return v(tag) > v(cur)
 
 
+def pick_update(releases, cur):
+    """From GitHub's release list (newest first): the newest release above `cur`, with the notes of every
+    release in between, so someone who skipped versions sees all that changed. None if up to date."""
+    new = [r for r in releases if not r.get("draft") and not r.get("prerelease") and newer(r.get("tag_name", ""), cur)]
+    if not new:
+        return None
+    return {"version": new[0]["tag_name"], "url": new[0]["html_url"],
+            "notes": [{"version": r["tag_name"], "date": (r.get("published_at") or "")[:10],
+                       "text": (r.get("body") or "")[:20000]} for r in new[:10]]}
+
+
 def check_update():
-    """Once at start: is there a newer MotorHub release? Offline or no release: nothing happens."""
+    """Once at start: is there a newer MotorHub release, and what's in it? Offline or no release: nothing happens."""
     global update
     try:
-        req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases/latest", headers={"User-Agent": "MotorHub"})
+        req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases?per_page=20", headers={"User-Agent": "MotorHub"})
         with urllib.request.urlopen(req, timeout=10) as r:
-            rel = json.load(r)
-        if newer(rel["tag_name"], S.VERSION):
-            update = {"version": rel["tag_name"], "url": rel["html_url"]}
-            S.log("new MotorHub release:", rel["tag_name"])
+            update = pick_update(json.load(r), S.VERSION)
+        if update:
+            S.log("new MotorHub release:", update["version"])
     except Exception as e:
         S.log("update check skipped:", e)
 
@@ -192,6 +203,9 @@ def action(do, body=None):
             dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)
         claude = subprocess.Popen(cmd, **io)
         return {"ok": True, "message": "Claude opened in a terminal window."}
+    if do == "guide":
+        webbrowser.open(GUIDE)
+        return {"ok": True, "message": "Opened the guide in your browser."}
     if do == "releases" and update:
         webbrowser.open(update["url"])   # the system browser, not the app window
         return {"ok": True, "message": f"Opened the {update['version']} download page."}

@@ -24,6 +24,21 @@ header h1 span{font:500 .8rem system-ui,sans-serif;color:var(--dim);letter-spaci
 .rec.on{background:var(--bad);color:#05070d}
 .pill.upd{color:var(--warn);border-color:var(--warn);font-weight:600;letter-spacing:0;cursor:pointer}
 .pill.upd:hover{background:rgba(255,176,32,.12)}
+#guidebtn{margin-left:auto;text-decoration:none}
+/* What's new: shown once per new release, notes from GitHub */
+#upddlg{width:min(42rem,92vw);max-height:84vh;padding:0;color:var(--txt);background:#0b1120;border:1px solid var(--line);border-top:3px solid var(--warn);border-radius:6px;box-shadow:0 1.5rem 4rem rgba(0,0,0,.6)}
+#upddlg::backdrop{background:rgba(2,4,9,.72);backdrop-filter:blur(3px)}
+#upddlg[open]{display:flex;flex-direction:column}
+#upddlg>header{position:static;display:block;padding:1.1rem 1.3rem .7rem;background:none;border-bottom:1px solid var(--line);backdrop-filter:none}
+#upddlg h2{margin:0;font:750 1.35rem/1.2 system-ui,sans-serif;letter-spacing:-.01em;color:var(--txt);text-transform:none}
+#upddlg header p{margin:.3rem 0 0;color:var(--dim)}
+#updnotes{overflow:auto;padding:.4rem 1.3rem 1rem;line-height:1.5}
+#updnotes h3{margin:1rem 0 .3rem;font:700 1.05rem system-ui,sans-serif;color:var(--warn);text-transform:none;letter-spacing:0}
+#updnotes h3 span{margin-left:.5rem;font-weight:400;color:var(--dim);font-size:.85rem}
+#updnotes h4{margin:.8rem 0 .2rem;font:650 .95rem system-ui,sans-serif;color:var(--txt);text-transform:none;letter-spacing:0}
+#updnotes p{margin:.3rem 0}#updnotes ul{margin:.3rem 0;padding-left:1.2rem}#updnotes li{margin:.15rem 0}
+#updnotes code{font-family:var(--mono);font-size:.88em;color:var(--cy)}
+#upddlg footer{display:flex;gap:.6rem;justify-content:flex-end;padding:.8rem 1.3rem;border-top:1px solid var(--line)}
 #recinfo{color:var(--bad);border-color:var(--bad)}
 .srcbar{display:flex;gap:.8rem;align-items:center;flex-wrap:wrap;font-size:.9rem}
 .srcbar select{min-width:18rem}
@@ -282,7 +297,14 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
   <button class="pill upd" id="updbtn" hidden></button>
   <span class="pill" id="appmsg" hidden></span>
   <span class="dim" id="err"></span>
+  <a class="tb ghost" id="guidebtn" href="https://github.com/EkoZilla/MotorHub/blob/main/docs/GUIDE.md" target="_blank" rel="noopener"
+     title="How to use MotorHub: the full guide on GitHub"><svg class="ico" viewBox="0 0 24 24"><path d="M4 5.5C6.5 4.5 9.5 4.5 12 6c2.5-1.5 5.5-1.5 8-.5V19c-2.5-1-5.5-1-8 .5-2.5-1.5-5.5-1.5-8-.5z"/><path d="M12 6v13.5"/></svg>Guide</a>
 </header>
+<dialog id="upddlg" aria-labelledby="updtitle">
+  <header><h2 id="updtitle">New MotorHub version</h2><p id="updsub"></p></header>
+  <div id="updnotes"></div>
+  <footer><button class="tb ghost" id="updlater">Later</button><button class="tb" id="upddl">Download</button></footer>
+</dialog>
 
 <nav id="side" aria-label="Dashboards">
   <div id="pages"></div>
@@ -1148,11 +1170,47 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--hdr', $('
 // the update check runs in the background at start, so ask again a little later
 const appInfo = () => fetch('/api/app').then(r => r.json()).then(d => {
   $('appnav').hidden = !d.app; document.querySelector('header h1').title = 'MotorHub ' + d.version;
-  if (d.update) { const u = $('updbtn'); u.hidden = false; u.textContent = `MotorHub ${d.update.version} is out (you have ${d.version})`;
-    u.title = 'Open the download page'; }
+  if (d.update) {
+    const u = $('updbtn'); u.hidden = false; u.textContent = `MotorHub ${d.update.version} is out (you have ${d.version})`;
+    u.title = "See what's new"; newRel = {...d.update, have: d.version};
+    if (localStorage.getItem('mh.updSeen') !== newRel.version) showUpdate();   // the popup once per new release
+  }
 }).catch(() => {});
 appInfo(); setTimeout(appInfo, 15000);
-$('updbtn').onclick = () => fetch('/api/app', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({do: 'releases'})});
+
+// What's new: release notes from GitHub, the small part of Markdown they use; all text is escaped first
+let newRel = null;
+function md(t) {
+  const inl = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+  let out = '', list = false, fence = false;
+  for (const line of String(t).replace(/\r/g, '').split('\n')) {
+    if (line.trim().startsWith('```')) { fence = !fence; continue; }   // code blocks (checksums) are left out
+    const li = line.match(/^\s*[-*] (.*)/), h = line.match(/^#{1,6} (.*)/);
+    if (list && !li) { out += '</ul>'; list = false; }
+    if (fence || !line.trim()) continue;
+    if (li) { if (!list) { out += '<ul>'; list = true; } out += `<li>${inl(li[1])}</li>`; }
+    else out += h ? `<h4>${inl(h[1])}</h4>` : `<p>${inl(line)}</p>`;
+  }
+  return (out + (list ? '</ul>' : '')).replace(/<h4>[^<]*<\/h4>(?=<h4>|$)/g, '');   // a heading whose content was a code block
+}
+function showUpdate() {
+  const dlg = $('upddlg');
+  if (!newRel || dlg.open) return;
+  $('updtitle').textContent = `MotorHub ${newRel.version} is out`;
+  $('updsub').textContent = `You have ${newRel.have}. Here's what's new:`;
+  $('updnotes').innerHTML = (newRel.notes || []).map(n =>
+    `<h3>${esc(n.version)}<span>${esc(n.date)}</span></h3>` + (md(n.text) || '<p class="dim">No notes for this version.</p>')).join('');
+  dlg.showModal();
+}
+$('upddlg').addEventListener('close', () => { if (newRel) localStorage.setItem('mh.updSeen', newRel.version); });
+$('updlater').onclick = () => $('upddlg').close();
+$('upddl').onclick = () => { post('/api/app', {do: 'releases'}).catch(() => {}); $('upddlg').close(); };
+$('updbtn').onclick = showUpdate;
+$('guidebtn').onclick = e => {   // the app window opens it in the system browser; a normal browser follows the link
+  if ($('appnav').hidden) return;
+  e.preventDefault();
+  post('/api/app', {do: 'guide'}).then(flash).catch(() => {});
+};
 for (const b of document.querySelectorAll('#appnav .navi')) b.onclick = async () => {
   if (b.dataset.do === 'settings') return showSettings(true);
   if (b.dataset.do === 'quit' && !confirm('Close MotorHub? Telemetry stops being received.')) return;

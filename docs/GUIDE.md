@@ -108,9 +108,13 @@ e.g. yesterday vs today. Claude can do the same with `list_recordings`, `analyze
 `compare_runs(...)`.
 
 ## Updates
-At start the app asks GitHub once whether a newer MotorHub release exists. If so, the header shows
-"MotorHub vX.Y is out"; click it to open the download page. Offline it simply skips the check. This
-one request is the only thing MotorHub sends to the internet on its own.
+At start the app asks GitHub once whether a newer MotorHub release exists. If so, a **What's new**
+window shows the release notes of every version since yours, with **Download** (opens the release
+page) and **Later**. It shows once per new version; after that the header keeps "MotorHub vX.Y is out",
+which opens it again. Offline it simply skips the check. This one request is the only thing MotorHub
+sends to the internet on its own.
+
+The **Guide** button at the top right opens this guide on GitHub in your browser.
 
 ## From source
 Python 3.10+ with a venv: `python3 -m venv venv && ./venv/bin/pip install -r requirements.txt`.

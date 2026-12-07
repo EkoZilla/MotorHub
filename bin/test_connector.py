@@ -134,6 +134,11 @@ def test_update_check():
     import app
     assert app.newer("v0.2.0", "0.1.0") and app.newer("v0.10.0", "0.9.9") and app.newer("v1.0", "0.9.9")
     assert not app.newer("v0.1.0", "0.1.0") and not app.newer("v0.0.9", "0.1.0")
+    rel = lambda t, **k: {"tag_name": t, "html_url": "u/" + t, "body": "notes " + t, "published_at": "2027-01-02T00:00:00Z", **k}
+    up = app.pick_update([rel("v0.4.0", prerelease=True), rel("v0.3.0"), rel("v0.2.0"), rel("v0.1.0")], "0.1.0")
+    assert up["version"] == "v0.3.0" and up["url"] == "u/v0.3.0" and [n["version"] for n in up["notes"]] == ["v0.3.0", "v0.2.0"], up
+    assert up["notes"][1] == {"version": "v0.2.0", "date": "2027-01-02", "text": "notes v0.2.0"}
+    assert app.pick_update([rel("v0.1.0")], "0.1.0") is None and app.pick_update([], "0.1.0") is None
     print("update check ok")
 
 
