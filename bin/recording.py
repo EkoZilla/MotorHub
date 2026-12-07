@@ -13,6 +13,7 @@ import functools
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -72,16 +73,33 @@ def app_dir():
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+FOLDER = "MotorHub"     # every file the app writes lives in this folder
+OLD_FILES = ("layouts.json", "settings.json", "recordings", "dashboards")   # v0.1.0 kept these loose next to the program
+
+
 @functools.cache
 def data_dir():
-    """Where layouts.json and recordings/ are kept: next to the program, so the whole app is one
-    portable folder. Falls back to a per-user folder when that one is read-only (e.g. Program Files)."""
-    d = app_dir()
+    """The MotorHub folder next to the program: settings.json, layouts.json, recordings/, dashboards/, logs/.
+    So the whole app is one portable folder. Falls back to a per-user MotorHub folder when the program's
+    folder is read-only (e.g. Program Files)."""
+    d = os.path.join(app_dir(), FOLDER)
     try:   # really write: on Windows os.access ignores folder permissions (Program Files says "writable")
+        os.makedirs(d, exist_ok=True)
         tempfile.TemporaryFile(dir=d).close()
-        return d
     except OSError:
-        pass
+        return user_dir()
+    for name in OLD_FILES:      # older versions: move the user's files into the folder, once
+        old, new = os.path.join(app_dir(), name), os.path.join(d, name)
+        if os.path.exists(old) and not os.path.exists(new):
+            try:
+                shutil.move(old, new)
+                S.log(f"moved {name} into the {FOLDER} folder")
+            except OSError as e:
+                S.log(f"could not move {name} into the {FOLDER} folder:", e)
+    return d
+
+
+def user_dir():
     if os.name == "nt":
         base = os.environ.get("APPDATA") or os.path.expanduser("~")
     elif sys.platform == "darwin":

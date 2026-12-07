@@ -143,11 +143,20 @@ def test_layouts():
     import recording
     d = tempfile.mkdtemp()
     real_app_dir = recording.app_dir
-    recording.app_dir = lambda: os.path.join(d, "missing")    # can't write there -> per-user folder
-    assert recording.data_dir.__wrapped__().endswith("MotorHub"), recording.data_dir.__wrapped__()
+    blocked = os.path.join(d, "a-file")
+    open(blocked, "w").close()
+    recording.app_dir = lambda: blocked            # can't make a folder there -> per-user MotorHub folder
+    assert recording.data_dir.__wrapped__() == recording.user_dir(), recording.data_dir.__wrapped__()
+    with open(os.path.join(d, "layouts.json"), "w") as f:   # files of an older version next to the program
+        f.write('{"pages": []}')
+    os.makedirs(os.path.join(d, "recordings", "2026-12-01_x"))
     recording.app_dir = lambda: d
-    assert recording.data_dir.__wrapped__() == d
+    assert recording.data_dir.__wrapped__() == os.path.join(d, "MotorHub")
+    assert sorted(os.listdir(os.path.join(d, "MotorHub"))) == ["layouts.json", "recordings"], os.listdir(os.path.join(d, "MotorHub"))
+    assert os.path.isdir(os.path.join(d, "MotorHub", "recordings", "2026-12-01_x")) and not os.path.exists(os.path.join(d, "layouts.json"))
     recording.app_dir = real_app_dir
+    d = os.path.join(d, "MotorHub")
+    os.remove(os.path.join(d, "layouts.json"))
     recording.data_dir = lambda: d                 # never the real app folder
     assert dashboard.load_layouts() == {}
     doc = {"version": 1, "current": "d1", "pages": [{"id": "d1", "name": "Drift", "items": [{"p": "map", "x": 0, "y": 0, "w": 7, "h": 9}]}]}
@@ -198,6 +207,26 @@ def test_listen_setting():
     print("listen setting ok")
 
 
+def test_log():                                    # after test_layouts: MotorHub/logs goes to its temp folder
+    import faulthandler
+    hooks = sys.excepthook, threading.excepthook
+    for _ in range(3):
+        if S._log_file:                           # one per process in the app; close so Windows can delete old ones
+            faulthandler.disable(); S._log_file.close()
+        path = S.start_log("test", keep=2)
+        time.sleep(1.1)                           # file names have seconds
+    assert len(os.listdir(os.path.dirname(path))) <= 2, os.listdir(os.path.dirname(path))
+    t = threading.Thread(target=lambda: 1 / 0)
+    t.start(); t.join()
+    S.log("page error:", "x")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    assert "MotorHub " in text and "CRASH:" in text and "ZeroDivisionError" in text and "page error: x" in text, text
+    faulthandler.disable(); S._log_file.close(); S._log_file = None
+    sys.excepthook, threading.excepthook = hooks
+    print("log file ok")
+
+
 if __name__ == "__main__":
     test_roundtrip(); print("roundtrip ok")
     test_analysis()
@@ -206,5 +235,6 @@ if __name__ == "__main__":
     test_truck_layout()
     test_recording()
     test_layouts()
+    test_log()
     test_listen_setting()
     test_update_check()

@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import threading
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -147,7 +148,7 @@ def make_handler(store):
             except ValueError as e:  # bad recording name
                 return self._send(404, {"error": str(e)})
             except Exception as e:  # keep the dashboard alive on analysis bugs
-                S.log("dashboard error:", repr(e))
+                S.log("dashboard error:", traceback.format_exc().rstrip())
                 return self._send(500, {"error": repr(e)})
 
         def do_POST(self):
@@ -155,7 +156,7 @@ def make_handler(store):
             if not self._host_ok() or "application/json" not in self.headers.get("Content-Type", ""):
                 return self._send(403, {"error": "forbidden"})
             path = urlparse(self.path).path
-            if path not in ("/api/mark", "/api/record", "/api/layouts", "/api/app", "/api/export"):
+            if path not in ("/api/mark", "/api/record", "/api/layouts", "/api/app", "/api/export", "/api/log"):
                 return self._send(404, {"error": "not found"})
             try:
                 n = min(int(self.headers.get("Content-Length", "0")), 262144 if path in ("/api/layouts", "/api/export") else 4096)
@@ -163,6 +164,9 @@ def make_handler(store):
                 if path == "/api/layouts":
                     save_layouts(body)
                     return self._send(200, {"saved": True})
+                if path == "/api/log":       # an error in the page itself, so it lands in the log file too
+                    S.log("page error:", str(body.get("msg", ""))[:2000])
+                    return self._send(200, {"logged": True})
                 if path == "/api/export":
                     return self._send(200, {"file": tilde(export_dashboard(body))})
                 if path == "/api/app":

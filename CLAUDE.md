@@ -10,10 +10,11 @@ bin/                        the whole program and nothing else (code, bundled da
 docs/GUIDE.md               the in-depth user guide (README keeps only what it is, what it does, quick setup)
 docs/screenshots/           README pictures
 .github/workflows/          build for Linux + Windows
-layouts.json settings.json recordings/ dashboards/   written by the app next to the program, gitignored
+MotorHub/                   everything the app writes (recording.data_dir(), gitignored):
+                            settings.json, layouts.json, recordings/, dashboards/ (exports), logs/
 ```
 Where new things go: Python code or a data file built into the app -> bin/ (data files also into DATA in bin/build.py);
-README pictures and in-depth docs -> docs/ (user how-to goes into docs/GUIDE.md, not README); anything the app writes -> next to the program via recording.data_dir(), add to .gitignore; CI -> .github/workflows/.
+README pictures and in-depth docs -> docs/ (user how-to goes into docs/GUIDE.md, not README); anything the app writes -> into MotorHub/ via recording.data_dir() (add a new top-level name to recording.OLD_FILES only if an older version wrote it loose); CI -> .github/workflows/.
 
 ## Files in bin/
 - motortown.py: the single entry point (also the built app): no args = the app (dashboard in its own window), --dashboard, --mcp, --simulate
@@ -22,7 +23,7 @@ README pictures and in-depth docs -> docs/ (user how-to goes into docs/GUIDE.md,
 - server.py: MCP tools (status, live_snapshot, all_telemetry, analyze, mark_run, list_runs, compare_runs, laps, advise, record, list_recordings); also starts the dashboard
 - recording.py: saves sessions as a folder (session.json + one CSV per run, compact samples at 20 Hz) and loads them back as a Store, so select/analyze/compare work on saved data
 - dashboard.py + dashboard.html: stdlib HTTP server on 127.0.0.1:8765, 10 Hz polling UI; /api/full (5 Hz) feeds the every-field panels, lamps and track map
-- Dashboard pages: left sidebar (collapses to icons, state in localStorage) lists dashboards; built-ins Cockpit/Tunes/Stats plus user-made ones. Each page is a 24-column grid of panels {p,x,y,w,h} (rows of 2rem) the user moves/resizes/adds/removes in Edit layout. Every panel exists once in a hidden #stash and is moved into #grid when its page opens, so element ids stay unique and always resolve. Layouts are saved via GET/POST /api/layouts to layouts.json in recording.data_dir(): the folder of motortown.exe (frozen) or the project folder above bin/ (source); per-user ~/.local/share/MotorHub or %APPDATA%\MotorHub only if that folder is read-only. Recordings go to recordings/ in the same folder. New panel: add a section data-panel="id" to #stash and an entry in PANELS (title, default w, h). Canvas draw functions return early when their panel isn't shown.
+- Dashboard pages: left sidebar (collapses to icons, state in localStorage) lists dashboards; built-ins Cockpit/Tunes/Stats plus user-made ones. Each page is a 24-column grid of panels {p,x,y,w,h} (rows of 2rem) the user moves/resizes/adds/removes in Edit layout. Every panel exists once in a hidden #stash and is moved into #grid when its page opens, so element ids stay unique and always resolve. Layouts are saved via GET/POST /api/layouts to layouts.json in recording.data_dir(): MotorHub/ next to motortown.exe (frozen) or in the project folder above bin/ (source); per-user ~/.local/share/MotorHub or %APPDATA%\MotorHub only if that can't be written. data_dir() moves loose v0.1.0 files (OLD_FILES) into it once. Recordings go to recordings/ in the same folder. New panel: add a section data-panel="id" to #stash and an entry in PANELS (title, default w, h). Canvas draw functions return early when their panel isn't shown.
 - app.py: the app (window, App menu, Settings, update check); started only through motortown.py, which the dashboard detects via sys.modules['app']. Starts store+dashboard in-process and shows it in a window: Windows pywebview (WebView2), Linux system GTK+WebKitGTK 4.1 via ctypes (nothing bundled; library names come from a tuple so PyInstaller doesn't bundle WebKit). No web view: opens the browser. Sidebar App menu (POST /api/app, only when running as the app): test data, Open Claude, Settings, Quit. Settings is a page (body.settings hides the grid) for where game data is received: 127.0.0.1 (default) / 0.0.0.0 / only from the game PC's IPv4 (0.0.0.0 + Receiver.only sender filter); POST do=listen calls app.listen -> Receiver.rebind (live, same thread, new socket) and saves settings.json {bind, only} in data_dir(); read at start, MT_BIND wins. Open Claude runs `claude --mcp-config` in a terminal; that MCP connector listens on UDP 33331 with MT_DASH=0 and the app forwards every packet to it (store.receiver.forward), so Claude has its own store (its mark_run/record don't show in the app's dashboard).
 - build.py: PyInstaller one-file build for the current OS; .github/workflows/build.yml builds Linux + Windows
 - TUNING_GUIDE.md: symptom->part rules and per-goal guidance, returned by advise(goal); read on every call
@@ -33,14 +34,15 @@ README pictures and in-depth docs -> docs/ (user how-to goes into docs/GUIDE.md,
 ## Setup
 Use a venv: `python3 -m venv venv && ./venv/bin/pip install -r requirements.txt` (needs mcp<2; mcp 2.x renamed FastMCP).
 Tests: `MT_DASH=0 ./venv/bin/python bin/test_connector.py`
-When testing by hand from source, layouts.json and recordings/ land in the project folder (gitignored); set MT_RECORD_DIR to keep test recordings elsewhere.
+When testing by hand from source, the app's files land in MotorHub/ in the project folder (gitignored); set MT_RECORD_DIR to keep test recordings elsewhere.
 No game needed: `./venv/bin/python bin/motortown.py` (app window), or `bin/motortown.py --dashboard` and `bin/motortown.py --simulate --seconds 60`, open http://localhost:8765
 Build: `./venv/bin/pip install pyinstaller && ./venv/bin/python bin/build.py` -> dist/motortown
 
 ## Rules / gotchas
 - Never print to stdout in server code: MCP stdio owns it. Log to stderr (store.log).
 - Read data files through store.resource(), never next to __file__: the built app unpacks them to a temp dir.
-- Data next to the program: layouts.json, settings.json, recordings/ and dashboards/ (exports; POST /api/export, Import is client-side in dashboard.html importPage, which cleans foreign files) (gitignored). Config is env vars (MT_PORT, MT_BIND, MT_FORWARD, MT_DASH_PORT, MT_DASH, MT_HISTORY_S, MT_RECORD_DIR).
+- Logs: motortown.py calls store.start_log(mode) for the app, --dashboard and --mcp: MotorHub/logs/<date_time>_<mode>.log gets every store.log line, uncaught exceptions of any thread (CRASH:), faulthandler for hard crashes, dashboard 500s with traceback and page JS errors (POST /api/log); newest 20 kept. Log through store.log so it lands there.
+- Data in MotorHub/: layouts.json, settings.json, recordings/, logs/ and dashboards/ (exports; POST /api/export, Import is client-side in dashboard.html importPage, which cleans foreign files) (gitignored). Config is env vars (MT_PORT, MT_BIND, MT_FORWARD, MT_DASH_PORT, MT_DASH, MT_HISTORY_S, MT_RECORD_DIR).
 - Recording CSV columns are defined once in recording.COLUMNS/WHEEL and map to Store._compact keys; add a compact field there too or it won't be recorded or reloaded.
 - Protocol spec is MotorTownTelemetryProtocol.md (not in this folder; copy it in). Offsets are from datagram byte 0, little-endian, no padding.
 - store.VERSION must match the release tag (v0.1.0 -> "0.1.0"): the app checks GitHub's latest EkoZilla/MotorHub release once at start (app.check_update) and the dashboard header warns when it's newer. No release or offline: no warning.

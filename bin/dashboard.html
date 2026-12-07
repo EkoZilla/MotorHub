@@ -92,7 +92,8 @@ body.settings .pagebar,body.settings #grid,body.settings #empty{display:none}
 .setrow{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin-top:.8rem}
 #setmsg.ok{color:var(--ok)}#setmsg.bad{color:var(--bad)}
 .setnote{margin-top:1rem;padding:.7rem .9rem;border-radius:6px;background:rgba(61,139,255,.07);border:1px solid rgba(61,139,255,.3);color:#c3cfe6}
-.setnote code{font-family:var(--mono);color:var(--txt)}
+.setnote code,.set code{font-family:var(--mono);color:var(--txt)}
+#setfiles{margin-top:1rem;border-left-color:var(--spd)}
 #editbar{display:contents}
 #editbar[hidden]{display:none}
 .hint{flex-basis:100%;margin-top:.2rem;font-size:.85rem;color:var(--dim)}
@@ -328,6 +329,12 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
       <div class="setrow"><button class="tb" id="setsave">Save</button><span id="setmsg" role="status"></span></div>
       <div class="setnote" id="sethint"></div>
     </form>
+    <div class="set" id="setfiles">
+      <h3>Your files</h3>
+      <p>Settings, your dashboards, recordings, exported dashboards and logs are all in one folder: <code id="setfolder">MotorHub</code>.
+        If MotorHub crashes or something doesn't work, the newest file in <b>logs</b> says what happened: send it along when you report a problem.</p>
+      <div class="setrow"><button class="tb ghost" data-sub="">Open MotorHub folder</button><button class="tb ghost" data-sub="logs">Open logs</button></div>
+    </div>
   </div>
   <div id="empty" class="empty" hidden><b>No panels on this dashboard yet</b><span>Pick the telemetry you want to watch: gauges, tires, laps, analysis and more.</span><button class="tb" id="emptyadd"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add panel</button></div>
 </main>
@@ -435,6 +442,16 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
 </div>
 
 <script>
+// errors in this page go to MotorHub/logs too (each distinct one once)
+const pageErrs = new Set();
+const reportErr = m => {
+  m = String(m).slice(0, 2000);
+  if (pageErrs.has(m) || pageErrs.size > 50) return;
+  pageErrs.add(m);
+  fetch('/api/log', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({msg: m})}).catch(() => {});
+};
+addEventListener('error', e => reportErr(e.error?.stack || `${e.message} (line ${e.lineno})`));
+addEventListener('unhandledrejection', e => reportErr(e.reason?.stack || e.reason));
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = v => v === null || v === undefined ? '–' : (typeof v === 'number' ? (Number.isInteger(v) ? String(v) : String(+v.toFixed(3))) : esc(v));
@@ -1086,7 +1103,7 @@ $('expbtn').onclick = async () => {
     const r = await post('/api/export', {name: P.name, icon: P.icon, items: P.items});
     if (r.error) throw new Error(r.error);
     flash({ok: true, message: `Saved ${r.file}. Send that file to share "${P.name}".`});
-    if (!$('appnav').hidden) post('/api/app', {do: 'folder'}).catch(() => {});
+    if (!$('appnav').hidden) post('/api/app', {do: 'folder', sub: 'dashboards'}).catch(() => {});
   } catch (e) { flash({ok: false, message: `Export failed: ${e.message}`}); }
 };
 $('imppage').onclick = () => $('impfile').click();
@@ -1164,11 +1181,14 @@ function fillSettings(st) {
   for (const el of f.querySelectorAll('input,button')) el.disabled = st.env;
   for (const o of f.querySelectorAll('.opt')) o.classList.toggle('off', st.env);
   const port = `<code>${st.port}</code>`, addr = st.lan_ip;
+  $('setfolder').textContent = st.folder;
   $('sethint').innerHTML = st.env ? `MotorHub was started with <code>MT_BIND=${esc(st.bind)}</code>, which decides this setting.` :
     mode === '127.0.0.1' ? `In the game: Telemetry Target Address <code>127.0.0.1</code>, Telemetry Port ${port}.` :
     `In the game on the other PC: Telemetry Target Address <code>${esc(addr || 'this PC\'s address')}</code>, Telemetry Port ${port}. ` +
     `This PC's firewall must let UDP port ${st.port} in (Windows asks the first time).`;
 }
+for (const b of document.querySelectorAll('#setfiles button')) b.onclick = () =>
+  post('/api/app', {do: 'folder', sub: b.dataset.sub}).then(flash).catch(() => flash({ok: false, message: 'MotorHub is not answering.'}));
 $('bindip').onfocus = $('bindip').oninput = () => { $('setform').bind.value = 'custom'; };
 $('setform').onsubmit = async e => {
   e.preventDefault();

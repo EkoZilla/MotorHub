@@ -4,9 +4,9 @@ build/
 dist/
 *.spec
 .claude/
+MotorHub/
+# loose files of older versions (moved into MotorHub/ at the next start)
 layouts.json
-layouts.json.tmp
-recordings/
 settings.json
-settings.json.tmp
+recordings/
 dashboards/

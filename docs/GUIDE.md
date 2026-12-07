@@ -28,14 +28,37 @@ The sidebar on the left lists your dashboards; the blue arrows at its bottom fol
 - **New dashboard** makes an empty one; **Rename**, **Reset** and **Delete dashboard** are in edit mode.
 
 ### Share dashboards
-- **Export** (top right of every dashboard) saves it as `dashboards/<name>.json` next to the app and
+- **Export** (top right of every dashboard) saves it as `MotorHub/dashboards/<name>.json` and
   opens that folder. Send the file to anyone; exporting again with the same name overwrites it.
 - **Import dashboard** (sidebar) adds the dashboards from such a file under **Yours**. A `layouts.json`
   from another MotorHub works too and brings all its dashboards. Panels this version doesn't know are
   left out, and a name that's already taken gets a number.
 
-Layouts are saved in `layouts.json` (and App > Settings in `settings.json`) next to the app, so they survive browser changes and move with the folder.
+Layouts are saved in `MotorHub/layouts.json`, so they survive browser changes and move with the folder.
 On a phone-sized screen the panels stack in one column and editing is off.
+
+## Your files
+Everything MotorHub saves is in one folder called `MotorHub`, next to the app:
+
+```
+MotorHub/
+├─ settings.json   App > Settings
+├─ layouts.json    your dashboards
+├─ recordings/     your recorded drives
+├─ dashboards/     dashboards you exported to share
+└─ logs/           what happened at each start, errors and crashes
+```
+
+**App > Settings > Your files** shows where it is and opens it. Copy or back up that one folder to keep
+everything. If it can't be written next to the app (for example under Program Files), MotorHub uses
+`~/.local/share/MotorHub` (Linux) or `%APPDATA%\MotorHub` (Windows) instead. Files of older versions
+lying loose next to the app are moved into it at the next start.
+
+### Logs
+Every start of MotorHub writes a new file to `MotorHub/logs` (named by date and time; the newest 20 are
+kept). It records what MotorHub did, every error, crashes (also of the window itself) and errors inside
+the dashboard page. If something goes wrong, send the newest log along when you report the problem.
+It holds no telemetry and nothing personal beyond your folder paths.
 
 ## Claude
 Without Claude, MotorHub needs no account and nothing leaves your PC (apart from the update check below).
@@ -76,9 +99,7 @@ press it again to stop. Each recording is a folder:
 - `run01.csv`, `run02.csv`, ...: one row per sample, 20 per second, one file per run. Opens in any
   spreadsheet; columns are named with units (`speed_kmh`, `FL_tire_c`, ...).
 
-Saved in the `recordings` folder next to the app. If that folder can't be written to (for example
-under Program Files), they go to `~/.local/share/MotorHub/recordings` (Linux) or
-`%APPDATA%\MotorHub\recordings` (Windows); set `MT_RECORD_DIR` to use another folder. Roughly
+Saved in `MotorHub/recordings` (see [Your files](#your-files)); set `MT_RECORD_DIR` to use another folder. Roughly
 15-35 MB per hour of driving, depending on the number of wheels. Paused time is not recorded.
 
 To look at one later, pick it under **Show runs, laps and analysis from** (the Data source panel):

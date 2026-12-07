@@ -7,6 +7,7 @@ import atexit
 import errno
 import math
 import os
+import platform
 import signal
 import socket
 import statistics as st
@@ -23,8 +24,53 @@ MAX_DT = 0.25                # cap per-sample time weight so gaps don't inflate 
 G = 9.81
 
 
+_log_file = None             # MotorHub/logs/<start>_<mode>.log once start_log() ran
+_log_lock = threading.Lock()
+
+
 def log(*a):
-    print(*a, file=sys.stderr, flush=True)
+    line = " ".join(str(x) for x in a)
+    try:
+        print(line, file=sys.stderr, flush=True)
+    except (OSError, ValueError, AttributeError):   # windowed Windows app: no console
+        pass
+    if _log_file:
+        with _log_lock:
+            try:
+                _log_file.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
+                _log_file.flush()
+            except (OSError, ValueError):
+                pass
+
+
+def start_log(mode, keep=20):
+    """Log to MotorHub/logs/<date_time>_<mode>.log: what the app logs, uncaught errors (any thread) and hard
+    crashes (faulthandler, e.g. inside the window libraries). Keeps the newest `keep` files."""
+    global _log_file
+    import faulthandler
+    import traceback
+    import recording
+    d = os.path.join(recording.data_dir(), "logs")
+    try:
+        os.makedirs(d, exist_ok=True)
+        for f in sorted(f for f in os.listdir(d) if f.endswith(".log"))[:-(keep - 1) or None]:
+            try:
+                os.remove(os.path.join(d, f))
+            except OSError:          # Windows: still open in another MotorHub (e.g. Claude's connector)
+                pass
+        _log_file = open(os.path.join(d, time.strftime("%Y-%m-%d_%H%M%S") + f"_{mode}.log"), "a", encoding="utf-8")
+    except OSError as e:
+        log("no log file:", e)
+        return None
+    faulthandler.enable(_log_file)
+
+    def crash(t, v, tb):
+        if not issubclass(t, KeyboardInterrupt):
+            log("CRASH:", "".join(traceback.format_exception(t, v, tb)).rstrip())
+    sys.excepthook = crash
+    threading.excepthook = lambda a: crash(a.exc_type, a.exc_value, a.exc_traceback)
+    log(f"MotorHub {VERSION} ({mode}) on {platform.platform()}, Python {platform.python_version()}")
+    return _log_file.name
 
 
 def resource(name):

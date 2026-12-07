@@ -73,7 +73,8 @@ def lan_ip():
 
 def settings_info():
     r = store and store.receiver
-    return r and {"bind": r.bind, "only": r.only, "port": r.port, "lan_ip": lan_ip(), "env": bool(os.environ.get("MT_BIND"))}
+    return r and {"bind": r.bind, "only": r.only, "port": r.port, "lan_ip": lan_ip(), "env": bool(os.environ.get("MT_BIND")),
+                  "folder": dashboard.tilde(recording.data_dir())}
 
 
 def listen(bind):
@@ -161,14 +162,17 @@ def cleanup():
 def action(do, body=None):
     """Buttons in the dashboard's App menu."""
     global sim, claude
-    if do == "folder":            # after Export: show the dashboards folder in the file manager
-        d = os.path.join(recording.data_dir(), dashboard.EXPORTS)
+    if do == "folder":            # show the MotorHub folder (or dashboards/, logs/) in the file manager
+        sub = (body or {}).get("sub") or ""
+        if sub not in ("", dashboard.EXPORTS, "logs"):
+            raise ValueError(f"unknown folder {sub!r}")
+        d = os.path.join(recording.data_dir(), sub)
         os.makedirs(d, exist_ok=True)
         if WIN:
             os.startfile(d)
         else:
             subprocess.Popen(["xdg-open", d], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        return {"ok": True, "message": "Opened the dashboards folder."}
+        return {"ok": True, "message": f"Opened {dashboard.tilde(d)}."}
     if do == "listen":
         return listen((body or {}).get("bind"))
     if do == "simulate":

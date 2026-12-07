@@ -11,6 +11,9 @@ import sys
 
 def main():
     cmd, sys.argv[1:] = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
+    if cmd in ("", "--dashboard", "--mcp"):
+        import store
+        store.start_log({"": "app", "--dashboard": "dashboard", "--mcp": "mcp"}[cmd])
     if cmd == "--mcp":
         import server
         server.main()

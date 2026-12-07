@@ -48,7 +48,7 @@ for a browser). Claude connects through MCP (Model Context Protocol) using the s
 ## Quick setup
 1. Download `motortown-windows.exe` or `motortown-linux` from
    [Releases](https://github.com/EkoZilla/MotorHub/releases) and put it in a folder of its own
-   (your dashboards and recordings are saved next to it).
+   (it saves your dashboards, recordings and logs in a `MotorHub` folder next to it).
    On Linux, make it runnable once first: `chmod +x motortown-linux`.
 2. Run it. A **MotorHub** window opens with the dashboard.
    - Windows 10/11 have everything it needs.
