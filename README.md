@@ -69,9 +69,9 @@ sitting as a passenger, menus and pause send nothing, so the dashboard shows "wa
 <details>
 <summary>MotorHub on a different PC than the game</summary>
 
-- On the MotorHub PC, open **App > Settings** and set **Receive game data on** to **Any network**
-  (or type one address of that PC), then **Save**. It works right away and is kept for next time.
-  The page then shows the address to type into the game.
+- On the MotorHub PC, open **App > Settings** and set **Receive game data on** to **Any network**,
+  or to **Only from one game PC** with that PC's address, then **Save**. It works right away and is
+  kept for next time. The page then shows the address to type into the game.
 - In the game, set **Telemetry Target Address** to that address (for example `192.168.1.20`).
 - Allow UDP port 33330 through the MotorHub PC's firewall (Windows asks the first time).
 - The dashboard itself is still only shown on the MotorHub PC.

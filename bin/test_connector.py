@@ -183,10 +183,12 @@ def test_listen_setting():
             time.sleep(0.05)
     assert hit()
     assert not launcher.listen("192.168.1.999")["ok"] and not launcher.listen("game pc")["ok"]
-    assert not launcher.listen("203.0.113.7")["ok"] and st.receiver.bind == "127.0.0.1"   # not this PC's address: old one kept
-    assert hit()
+    assert hit() and st.receiver.bind == "127.0.0.1"
+    r = launcher.listen("203.0.113.7")                # the game PC: any network, only that sender
+    assert r["ok"] and st.receiver.bind == "0.0.0.0" and launcher.load_settings() == {"bind": "0.0.0.0", "only": "203.0.113.7"}, r
+    assert not hit()                              # from 127.0.0.1: ignored
     r = launcher.listen("0.0.0.0")
-    assert r["ok"] and r["settings"]["bind"] == "0.0.0.0" and launcher.load_settings() == {"bind": "0.0.0.0"}, r
+    assert r["ok"] and r["settings"]["only"] is None and launcher.load_settings() == {"bind": "0.0.0.0", "only": None}, r
     assert hit() and st.receiver.is_alive()       # same receiver thread, new socket
     assert launcher.listen("localhost")["ok"] and launcher.load_settings()["bind"] == "127.0.0.1" and hit()
     print("listen setting ok")

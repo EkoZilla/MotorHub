@@ -574,6 +574,7 @@ class Receiver(threading.Thread):
         self.bind, self.port = bind, port
         self.swap = threading.Lock()
         self.sock = self._open(bind)
+        self.only = None                   # sender IPv4 to accept (Settings: one game PC); None = anyone who reaches the port
         self.forward = None
         if forward:
             h, p = forward.rsplit(":", 1)
@@ -612,13 +613,15 @@ class Receiver(threading.Thread):
         while True:
             sock = self.sock
             try:
-                data, _ = sock.recvfrom(4096)
+                data, src = sock.recvfrom(4096)
             except (socket.timeout, ConnectionResetError):   # Windows reports a closed forward target this way
                 continue
             except OSError:
                 with self.swap:                # closed by rebind(): carry on with the new socket
                     if sock is self.sock:
                         break
+                continue
+            if self.only and src[0] != self.only:
                 continue
             if self.forward:
                 try:

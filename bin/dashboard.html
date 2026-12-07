@@ -317,9 +317,9 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
         <small>The game runs on this PC. Nothing from the network gets in.</small></label>
       <label class="opt"><input type="radio" name="bind" value="0.0.0.0"><b>Any network</b>
         <small>The game runs on another PC or console on your network.</small></label>
-      <label class="opt"><input type="radio" name="bind" value="custom"><b>One address of this PC</b>
-        <small>Only data that arrives on this network address. Type an IPv4 address of this PC.
-        <br><input type="text" id="bindip" placeholder="192.168.1.20" maxlength="15" aria-label="Address of this PC" spellcheck="false"></small></label>
+      <label class="opt"><input type="radio" name="bind" value="custom"><b>Only from one game PC</b>
+        <small>Type the address of the PC or console running the game. Data from anything else is ignored.
+        <br><input type="text" id="bindip" placeholder="192.168.1.20" maxlength="15" aria-label="Address of the game PC" spellcheck="false"></small></label>
       <div class="setrow"><button class="tb" id="setsave">Save</button><span id="setmsg" role="status"></span></div>
       <div class="setnote" id="sethint"></div>
     </form>
@@ -1111,17 +1111,17 @@ function showSettings(on) {
 }
 function fillSettings(st) {
   if (!st) return;
-  const f = $('setform'), mode = st.bind.startsWith('127.') ? '127.0.0.1' : st.bind === '0.0.0.0' ? '0.0.0.0' : 'custom';
-  f.bind.value = mode; $('bindip').value = mode === 'custom' ? st.bind : ''; $('setport').textContent = st.port;
+  const f = $('setform'), mode = st.only ? 'custom' : st.bind.startsWith('127.') ? '127.0.0.1' : st.bind === '0.0.0.0' ? '0.0.0.0' : 'custom';
+  f.bind.value = mode; $('bindip').value = st.only || (mode === 'custom' ? st.bind : ''); $('setport').textContent = st.port;
   for (const el of f.querySelectorAll('input,button')) el.disabled = st.env;
   for (const o of f.querySelectorAll('.opt')) o.classList.toggle('off', st.env);
-  const port = `<code>${st.port}</code>`, addr = mode === 'custom' ? st.bind : st.lan_ip;
+  const port = `<code>${st.port}</code>`, addr = st.lan_ip;
   $('sethint').innerHTML = st.env ? `MotorHub was started with <code>MT_BIND=${esc(st.bind)}</code>, which decides this setting.` :
     mode === '127.0.0.1' ? `In the game: Telemetry Target Address <code>127.0.0.1</code>, Telemetry Port ${port}.` :
     `In the game on the other PC: Telemetry Target Address <code>${esc(addr || 'this PC\'s address')}</code>, Telemetry Port ${port}. ` +
     `This PC's firewall must let UDP port ${st.port} in (Windows asks the first time).`;
 }
-$('bindip').onfocus = () => { $('setform').bind.value = 'custom'; };
+$('bindip').onfocus = $('bindip').oninput = () => { $('setform').bind.value = 'custom'; };
 $('setform').onsubmit = async e => {
   e.preventDefault();
   const f = $('setform'), bind = f.bind.value === 'custom' ? $('bindip').value : f.bind.value, m = $('setmsg');

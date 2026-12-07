@@ -73,11 +73,12 @@ def lan_ip():
 
 def settings_info():
     r = store and store.receiver
-    return r and {"bind": r.bind, "port": r.port, "lan_ip": lan_ip(), "env": bool(os.environ.get("MT_BIND"))}
+    return r and {"bind": r.bind, "only": r.only, "port": r.port, "lan_ip": lan_ip(), "env": bool(os.environ.get("MT_BIND"))}
 
 
 def listen(bind):
-    """Settings > Receive telemetry on: change where the game's data is accepted, now and on the next start."""
+    """Settings > Receive game data on: 127.0.0.1 (this PC), 0.0.0.0 (any network) or the game PC's address
+    (any network, but only packets from that sender). Applies now and on the next start."""
     bind = str(bind or "").strip()
     bind = "127.0.0.1" if bind.lower() in ("", "localhost") else bind
     try:
@@ -86,15 +87,19 @@ def listen(bind):
         return {"ok": False, "message": f"{bind[:40]!r} is not an IPv4 address like 127.0.0.1 or 192.168.1.20."}
     if os.environ.get("MT_BIND"):
         return {"ok": False, "message": "MT_BIND is set when MotorHub was started, so it decides the address."}
+    only = None
+    if not (bind.startswith("127.") or bind == "0.0.0.0"):
+        only, bind = bind, "0.0.0.0"
     with _settings_lock:
         try:
             store.receiver.rebind(bind)
         except OSError as e:
             why = "that isn't an address of this PC" if e.errno == errno.EADDRNOTAVAIL else e.strerror or str(e)
             return {"ok": False, "message": f"Can't receive on {bind}: {why}. Still on {store.receiver.bind}."}
-        save_settings(bind=bind)
-    where = "this PC only" if bind.startswith("127.") else "any network" if bind == "0.0.0.0" else bind
-    return {"ok": True, "message": f"Receiving telemetry on {where}.", "settings": settings_info()}
+        store.receiver.only = only
+        save_settings(bind=bind, only=only)
+    where = f"only from {only}" if only else "this PC only" if bind.startswith("127.") else "any network"
+    return {"ok": True, "message": f"Receiving game data {where}.", "settings": settings_info()}
 
 
 def newer(tag, cur):
@@ -228,9 +233,12 @@ def main():
             k.FreeConsole()
     url = f"http://localhost:{os.environ.get('MT_DASH_PORT', '8765')}"
     try:
-        saved = load_settings().get("bind")
+        conf = load_settings()
+        saved = conf.get("bind")
         try:
             store = S.from_env(saved)
+            if not os.environ.get("MT_BIND") and isinstance(conf.get("only"), str):
+                store.receiver.only = conf["only"]
         except OSError:
             if not saved or saved == "127.0.0.1":
                 raise
