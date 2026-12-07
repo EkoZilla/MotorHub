@@ -4,6 +4,7 @@ Receiver thread -> Store.ingest() -> downsampled ring buffer -> analyze().
 Nothing here prints to stdout (the MCP stdio transport owns it); log to stderr.
 """
 import atexit
+import errno
 import math
 import os
 import signal
@@ -31,10 +32,10 @@ def resource(name):
     return os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), name)
 
 
-def from_env():
-    """Store + running UDP receiver, configured by MT_PORT, MT_BIND, MT_FORWARD, MT_HISTORY_S, MT_RECORD_DIR."""
+def from_env(bind=None):
+    """Store + running UDP receiver, configured by MT_PORT, MT_BIND (wins over `bind`), MT_FORWARD, MT_HISTORY_S, MT_RECORD_DIR."""
     st = Store(history_s=int(os.environ.get("MT_HISTORY_S", "1200")), record_dir=os.environ.get("MT_RECORD_DIR") or None)
-    st.receiver = Receiver(st, bind=os.environ.get("MT_BIND", "127.0.0.1"), port=int(os.environ.get("MT_PORT", "33330")),
+    st.receiver = Receiver(st, bind=os.environ.get("MT_BIND") or bind or "127.0.0.1", port=int(os.environ.get("MT_PORT", "33330")),
                            forward=os.environ.get("MT_FORWARD") or None)
     st.receiver.start()
     atexit.register(st.stop_recording)            # finish session.json on a normal exit
@@ -570,27 +571,58 @@ class Receiver(threading.Thread):
     def __init__(self, store, bind="127.0.0.1", port=33330, forward=None):
         super().__init__(daemon=True)
         self.store = store
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
-        self.sock.bind((bind, port))
-        self.sock.settimeout(0.5)
+        self.bind, self.port = bind, port
+        self.swap = threading.Lock()
+        self.sock = self._open(bind)
         self.forward = None
         if forward:
             h, p = forward.rsplit(":", 1)
             self.forward = (h, int(p))
         log(f"listening for Motor Town telemetry on udp://{bind}:{port}")
 
+    def _open(self, bind, wait=0.0):
+        """Bound socket. `wait`: retry "in use" that long, for the old socket the receive loop still holds (<= 0.5 s)."""
+        end = time.monotonic() + wait
+        while True:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+            try:
+                sock.bind((bind, self.port))
+                sock.settimeout(0.5)
+                return sock
+            except OSError as e:
+                sock.close()
+                if e.errno != errno.EADDRINUSE or time.monotonic() > end:
+                    raise
+            time.sleep(0.05)
+
+    def rebind(self, bind):
+        """Listen on another address now (127.0.0.1 = this PC, 0.0.0.0 = any network). Fails with OSError and keeps the old one."""
+        with self.swap:
+            self.sock.close()              # free the port first: 0.0.0.0 and 127.0.0.1 can't both hold it
+            try:
+                self.sock = self._open(bind, wait=2)
+            except OSError:
+                self.sock = self._open(self.bind, wait=2)
+                raise
+            self.bind = bind
+        log(f"listening for Motor Town telemetry on udp://{bind}:{self.port}")
+
     def run(self):
         while True:
+            sock = self.sock
             try:
-                data, _ = self.sock.recvfrom(4096)
+                data, _ = sock.recvfrom(4096)
             except (socket.timeout, ConnectionResetError):   # Windows reports a closed forward target this way
                 continue
             except OSError:
-                break
+                with self.swap:                # closed by rebind(): carry on with the new socket
+                    if sock is self.sock:
+                        break
+                continue
             if self.forward:
                 try:
-                    self.sock.sendto(data, self.forward)
+                    sock.sendto(data, self.forward)
                 except OSError:
                     pass
             self.store.ingest(data)

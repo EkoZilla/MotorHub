@@ -165,6 +165,33 @@ def test_layouts():
     print("layouts ok")
 
 
+def test_listen_setting():
+    import socket
+    import launcher                               # after test_layouts: settings.json goes to its temp folder
+    st = S.Store()
+    st.receiver = S.Receiver(st, port=33378)
+    st.receiver.start()
+    launcher.store = st
+
+    def hit():                                    # a junk datagram to the port: counted as rejected if received
+        n = st.bad_count
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.sendto(b"junk", ("127.0.0.1", 33378))
+        for _ in range(40):
+            if st.bad_count > n:
+                return True
+            time.sleep(0.05)
+    assert hit()
+    assert not launcher.listen("192.168.1.999")["ok"] and not launcher.listen("game pc")["ok"]
+    assert not launcher.listen("203.0.113.7")["ok"] and st.receiver.bind == "127.0.0.1"   # not this PC's address: old one kept
+    assert hit()
+    r = launcher.listen("0.0.0.0")
+    assert r["ok"] and r["settings"]["bind"] == "0.0.0.0" and launcher.load_settings() == {"bind": "0.0.0.0"}, r
+    assert hit() and st.receiver.is_alive()       # same receiver thread, new socket
+    assert launcher.listen("localhost")["ok"] and launcher.load_settings()["bind"] == "127.0.0.1" and hit()
+    print("listen setting ok")
+
+
 if __name__ == "__main__":
     test_roundtrip(); print("roundtrip ok")
     test_analysis()
@@ -173,4 +200,5 @@ if __name__ == "__main__":
     test_truck_layout()
     test_recording()
     test_layouts()
+    test_listen_setting()
     test_update_check()

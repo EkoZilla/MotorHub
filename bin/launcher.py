@@ -8,11 +8,14 @@ Test data and Claude are started from the dashboard's App menu (POST /api/app).
 """
 import atexit
 import ctypes
+import errno
 import importlib.util
+import ipaddress
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -21,6 +24,7 @@ import urllib.request
 import webbrowser
 
 import dashboard
+import recording
 import store as S
 
 WIN = os.name == "nt"
@@ -35,6 +39,62 @@ store = sim = claude = None   # sim and claude: processes started from the dashb
 
 
 update = None              # newer release on GitHub: {"version", "url"}, found at start
+SETTINGS = "settings.json"  # the app's Settings page (listen address), next to layouts.json
+_settings_lock = threading.Lock()
+
+
+def load_settings():
+    try:
+        with open(os.path.join(recording.data_dir(), SETTINGS), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(**kw):
+    d = recording.data_dir()
+    os.makedirs(d, exist_ok=True)
+    tmp = os.path.join(d, SETTINGS + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({**load_settings(), **kw}, f, indent=1)
+    os.replace(tmp, os.path.join(d, SETTINGS))
+
+
+def lan_ip():
+    """This PC's address on the local network (what the game on another PC sends to). No packet is sent."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))    # a documentation address: only picks the route
+            return s.getsockname()[0]
+    except OSError:
+        return None
+
+
+def settings_info():
+    r = store and store.receiver
+    return r and {"bind": r.bind, "port": r.port, "lan_ip": lan_ip(), "env": bool(os.environ.get("MT_BIND"))}
+
+
+def listen(bind):
+    """Settings > Receive telemetry on: change where the game's data is accepted, now and on the next start."""
+    bind = str(bind or "").strip()
+    bind = "127.0.0.1" if bind.lower() in ("", "localhost") else bind
+    try:
+        ipaddress.IPv4Address(bind)
+    except ValueError:
+        return {"ok": False, "message": f"{bind[:40]!r} is not an IPv4 address like 127.0.0.1 or 192.168.1.20."}
+    if os.environ.get("MT_BIND"):
+        return {"ok": False, "message": "MT_BIND is set when MotorHub was started, so it decides the address."}
+    with _settings_lock:
+        try:
+            store.receiver.rebind(bind)
+        except OSError as e:
+            why = "that isn't an address of this PC" if e.errno == errno.EADDRNOTAVAIL else e.strerror or str(e)
+            return {"ok": False, "message": f"Can't receive on {bind}: {why}. Still on {store.receiver.bind}."}
+        save_settings(bind=bind)
+    where = "this PC only" if bind.startswith("127.") else "any network" if bind == "0.0.0.0" else bind
+    return {"ok": True, "message": f"Receiving telemetry on {where}.", "settings": settings_info()}
 
 
 def newer(tag, cur):
@@ -93,9 +153,11 @@ def cleanup():
     kill(claude)
 
 
-def action(do):
+def action(do, body=None):
     """Buttons in the dashboard's App menu."""
     global sim, claude
+    if do == "listen":
+        return listen((body or {}).get("bind"))
     if do == "simulate":
         if running(sim):
             return {"ok": True, "message": "Test data is already being sent."}
@@ -166,7 +228,14 @@ def main():
             k.FreeConsole()
     url = f"http://localhost:{os.environ.get('MT_DASH_PORT', '8765')}"
     try:
-        store = S.from_env()
+        saved = load_settings().get("bind")
+        try:
+            store = S.from_env(saved)
+        except OSError:
+            if not saved or saved == "127.0.0.1":
+                raise
+            S.log(f"can't receive on the saved address {saved}, using 127.0.0.1")   # e.g. that network is gone
+            store = S.from_env()
     except OSError as e:          # UDP port taken: MotorHub is already running, show that one
         S.log("telemetry port busy, opening the running MotorHub:", e)
     else:

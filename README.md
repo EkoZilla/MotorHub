@@ -69,10 +69,12 @@ sitting as a passenger, menus and pause send nothing, so the dashboard shows "wa
 <details>
 <summary>MotorHub on a different PC than the game</summary>
 
-- In the game, set **Telemetry Target Address** to the IPv4 address of the PC running MotorHub
-  (for example `192.168.1.20`; on Windows `ipconfig` shows it, on Linux `ip addr`).
-- On the MotorHub PC, start it with the environment variable `MT_BIND=0.0.0.0` so it accepts data
-  from the network, and allow UDP port 33330 through that PC's firewall.
+- On the MotorHub PC, open **App > Settings** and set **Receive game data on** to **Any network**
+  (or type one address of that PC), then **Save**. It works right away and is kept for next time.
+  The page then shows the address to type into the game.
+- In the game, set **Telemetry Target Address** to that address (for example `192.168.1.20`).
+- Allow UDP port 33330 through the MotorHub PC's firewall (Windows asks the first time).
+- The dashboard itself is still only shown on the MotorHub PC.
 - To use another port, change it in the game and start MotorHub with `MT_PORT=<port>`. Both must match.
 </details>
 
@@ -92,7 +94,7 @@ The sidebar on the left lists your dashboards; the blue arrows at its bottom fol
   blue for the car, magenta for the session and analysis.
 - **New dashboard** makes an empty one; **Rename**, **Reset** and **Delete dashboard** are in edit mode.
 
-Layouts are saved in `layouts.json` next to the app, so they survive browser changes and move with the folder.
+Layouts are saved in `layouts.json` (and App > Settings in `settings.json`) next to the app, so they survive browser changes and move with the folder.
 On a phone-sized screen the panels stack in one column and editing is off.
 
 ## Claude
@@ -172,7 +174,7 @@ Telemetry contains no setup values and the protocol is output-only. So: `mark_ru
 changed ("rear spring -2"), drive the same route, `compare_runs`. You change the setup by hand.
 
 ## Env
-MT_PORT (UDP, default 33330), MT_BIND (use 0.0.0.0 for another PC), MT_FORWARD=host:port (the game
+MT_PORT (UDP, default 33330), MT_BIND (where game data is received; wins over App > Settings), MT_FORWARD=host:port (the game
 sends to one destination only; this relays raw packets to another app), MT_DASH_PORT (default 8765),
 MT_DASH=0 (MCP server without dashboard), MT_HISTORY_S (default 1200), MT_RECORD_DIR (where
 recordings are saved).

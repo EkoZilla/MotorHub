@@ -73,6 +73,24 @@ body.mini #collapse{margin-left:auto;margin-right:auto}body.mini #collapse svg{t
 .tb.ghost.on{background:rgba(34,211,238,.12);border-color:var(--cy);color:var(--cy)}
 .tb.danger{color:var(--bad);border-color:rgba(255,69,69,.4)}
 .tb.danger:hover{border-color:var(--bad);color:var(--bad)}
+/* Settings page (App menu): replaces the dashboard while open */
+body.settings .pagebar,body.settings #grid,body.settings #empty{display:none}
+#settings h2{margin:.1rem 0 1rem;font:750 1.6rem/1.1 system-ui,sans-serif;letter-spacing:-.01em}
+.set{max-width:46rem;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--cy);border-radius:4px;padding:1rem 1.2rem}
+.set h3{margin:0 0 .2rem;font:650 1.1rem system-ui,sans-serif;color:var(--txt);letter-spacing:0;text-transform:none}
+.set>p{margin:0 0 .9rem;color:var(--dim);max-width:40rem}
+.opt{display:grid;grid-template-columns:auto 1fr;gap:.1rem .7rem;align-items:center;padding:.6rem .8rem;margin-bottom:.45rem;
+  background:var(--well);border:1px solid var(--line);border-radius:6px;cursor:pointer}
+.opt:hover{border-color:#2c3d60}
+.opt:has(input:checked){border-color:var(--cy);background:rgba(34,211,238,.07)}
+.opt input[type=radio]{grid-row:span 2;width:1.1rem;height:1.1rem;margin:0;accent-color:var(--cy)}
+.opt b{font-weight:600}.opt small{color:var(--dim)}
+.opt input[type=text]{width:12rem;margin-top:.3rem;font-family:var(--mono)}
+.opt.off{opacity:.5;cursor:default}
+.setrow{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin-top:.8rem}
+#setmsg.ok{color:var(--ok)}#setmsg.bad{color:var(--bad)}
+.setnote{margin-top:1rem;padding:.7rem .9rem;border-radius:6px;background:rgba(61,139,255,.07);border:1px solid rgba(61,139,255,.3);color:#c3cfe6}
+.setnote code{font-family:var(--mono);color:var(--txt)}
 #editbar{display:contents}
 #editbar[hidden]{display:none}
 .hint{flex-basis:100%;margin-top:.2rem;font-size:.85rem;color:var(--dim)}
@@ -270,6 +288,7 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
     <div class="navhead">App</div>
     <button class="navi" data-do="simulate" title="Send 60 s of test data (not real game data)"><svg class="ico" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg><span>Send test data</span></button>
     <button class="navi" data-do="claude" title="Open Claude in a terminal, with the telemetry connected"><svg class="ico" viewBox="0 0 24 24"><path d="M5 5h14v10H10l-4 4v-4H5z"/></svg><span>Open Claude</span></button>
+    <button class="navi" data-do="settings" id="setnav" title="Where MotorHub receives the game's data"><svg class="ico" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.5"/><circle cx="10" cy="17" r="2.5"/></svg><span>Settings</span></button>
     <button class="navi" data-do="quit" title="Close MotorHub (finishes a recording first)"><svg class="ico" viewBox="0 0 24 24"><path d="M12 4v8"/><path d="M7.5 6.8a7 7 0 1 0 9 0"/></svg><span>Quit</span></button>
   </div>
   <button id="collapse" title="Collapse menu" aria-label="Collapse menu"><svg class="ico" viewBox="0 0 24 24"><path d="M12 6l-6 6 6 6M19 6l-6 6 6 6"/></svg></button>
@@ -289,6 +308,22 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
     <div id="addmenu" class="menu" hidden></div>
   </div>
   <div id="grid"></div>
+  <div id="settings" hidden>
+    <h2>Settings</h2>
+    <form class="set" id="setform">
+      <h3>Receive game data on</h3>
+      <p>Where MotorHub listens for Motor Town's telemetry (UDP port <span id="setport">33330</span>). The change works right away and is kept for the next start.</p>
+      <label class="opt"><input type="radio" name="bind" value="127.0.0.1"><b>This PC only (localhost)</b>
+        <small>The game runs on this PC. Nothing from the network gets in.</small></label>
+      <label class="opt"><input type="radio" name="bind" value="0.0.0.0"><b>Any network</b>
+        <small>The game runs on another PC or console on your network.</small></label>
+      <label class="opt"><input type="radio" name="bind" value="custom"><b>One address of this PC</b>
+        <small>Only data that arrives on this network address. Type an IPv4 address of this PC.
+        <br><input type="text" id="bindip" placeholder="192.168.1.20" maxlength="15" aria-label="Address of this PC" spellcheck="false"></small></label>
+      <div class="setrow"><button class="tb" id="setsave">Save</button><span id="setmsg" role="status"></span></div>
+      <div class="setnote" id="sethint"></div>
+    </form>
+  </div>
   <div id="empty" class="empty" hidden><b>No panels on this dashboard yet</b><span>Pick the telemetry you want to watch: gauges, tires, laps, analysis and more.</span><button class="tb" id="emptyadd"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add panel</button></div>
 </main>
 
@@ -964,7 +999,7 @@ function render() {
   const own = pages.filter(p => !p.builtin);
   $('pages').innerHTML = '<div class="navhead">Dashboards</div>' + pages.filter(p => p.builtin).map(nav).join('') +
     (own.length ? '<div class="navhead">Yours</div>' + own.map(nav).join('') : '');
-  for (const b of $('pages').querySelectorAll('.navi')) b.onclick = () => { cur = b.dataset.id; closeMenu(); render(); save(); };
+  for (const b of $('pages').querySelectorAll('.navi')) b.onclick = () => { cur = b.dataset.id; closeMenu(); showSettings(false); render(); save(); };
   requestAnimationFrame(() => { drawCharts(); drawMap(); drawPower(); });
 }
 
@@ -1057,6 +1092,7 @@ const appInfo = () => fetch('/api/app').then(r => r.json()).then(d => {
 appInfo(); setTimeout(appInfo, 15000);
 $('updbtn').onclick = () => fetch('/api/app', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({do: 'releases'})});
 for (const b of document.querySelectorAll('#appnav .navi')) b.onclick = async () => {
+  if (b.dataset.do === 'settings') return showSettings(true);
   if (b.dataset.do === 'quit' && !confirm('Close MotorHub? Telemetry stops being received.')) return;
   let msg;
   try {
@@ -1064,6 +1100,37 @@ for (const b of document.querySelectorAll('#appnav .navi')) b.onclick = async ()
   } catch (e) { msg = {ok: false, message: 'MotorHub is not answering.'}; }
   const m = $('appmsg'); m.textContent = msg.message || msg.error; m.className = 'pill ' + (msg.ok ? 'ok' : 'bad'); m.hidden = false;
   clearTimeout(m.t); m.t = setTimeout(() => { m.hidden = true; }, 6000);
+};
+
+// Settings page: where the game's data is received (POST /api/app do=listen)
+function showSettings(on) {
+  if (on && editing) $('editbtn').click();
+  document.body.classList.toggle('settings', on); $('settings').hidden = !on; $('setnav').classList.toggle('on', on);
+  for (const b of $('pages').querySelectorAll('.navi')) b.classList.toggle('on', !on && b.dataset.id === cur);
+  if (on) { closeMenu(); $('setmsg').textContent = ''; fetch('/api/app').then(r => r.json()).then(d => fillSettings(d.settings)).catch(() => {}); }
+}
+function fillSettings(st) {
+  if (!st) return;
+  const f = $('setform'), mode = st.bind.startsWith('127.') ? '127.0.0.1' : st.bind === '0.0.0.0' ? '0.0.0.0' : 'custom';
+  f.bind.value = mode; $('bindip').value = mode === 'custom' ? st.bind : ''; $('setport').textContent = st.port;
+  for (const el of f.querySelectorAll('input,button')) el.disabled = st.env;
+  for (const o of f.querySelectorAll('.opt')) o.classList.toggle('off', st.env);
+  const port = `<code>${st.port}</code>`, addr = mode === 'custom' ? st.bind : st.lan_ip;
+  $('sethint').innerHTML = st.env ? `MotorHub was started with <code>MT_BIND=${esc(st.bind)}</code>, which decides this setting.` :
+    mode === '127.0.0.1' ? `In the game: Telemetry Target Address <code>127.0.0.1</code>, Telemetry Port ${port}.` :
+    `In the game on the other PC: Telemetry Target Address <code>${esc(addr || 'this PC\'s address')}</code>, Telemetry Port ${port}. ` +
+    `This PC's firewall must let UDP port ${st.port} in (Windows asks the first time).`;
+}
+$('bindip').onfocus = () => { $('setform').bind.value = 'custom'; };
+$('setform').onsubmit = async e => {
+  e.preventDefault();
+  const f = $('setform'), bind = f.bind.value === 'custom' ? $('bindip').value : f.bind.value, m = $('setmsg');
+  let r;
+  try {
+    r = await (await fetch('/api/app', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({do: 'listen', bind})})).json();
+  } catch (err) { r = {ok: false, message: 'MotorHub is not answering.'}; }
+  m.textContent = r.message || r.error; m.className = r.ok ? 'ok' : 'bad';
+  if (r.settings) fillSettings(r.settings);
 };
 
 let saveT;
