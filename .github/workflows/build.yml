@@ -16,21 +16,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Release tag must match VERSION in bin/store.py
-        if: github.ref_type == 'tag'
-        shell: python
-        run: |
-          import re, sys
-          v = re.search(r'^VERSION = "(.+?)"', open("bin/store.py").read(), re.M)[1]
-          tag = "${{ github.ref_name }}"
-          if tag != "v" + v:
-              sys.exit(f'Tag {tag} does not match VERSION = "{v}" in bin/store.py. Change VERSION to "{tag[1:]}", commit, and tag again.')
-          print(f"tag {tag} matches VERSION {v}")
       - run: pip install -r requirements.txt pyinstaller
       - run: python bin/test_connector.py
         env:
           MT_DASH: "0"
-      - run: python bin/build.py
+      - run: python bin/build.py   # version from the pushed tag (v0.2.0 -> 0.2.0), else "dev"
       - uses: actions/upload-artifact@v4
         with:
           name: motortown-${{ runner.os }}

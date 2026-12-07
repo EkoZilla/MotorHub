@@ -216,6 +216,12 @@ def test_listen_setting():
 
 def test_version():                                # after test_layouts: settings.json in its temp folder
     import app
+    import build
+    assert build.version(["build.py"], {"GITHUB_REF_TYPE": "tag", "GITHUB_REF_NAME": "v0.2.0"}) == "0.2.0"
+    assert build.version(["build.py", "1.4"], {}) == "1.4" and build.version(["build.py"], {"GITHUB_REF_TYPE": "branch"}) == "dev"
+    assert S.VERSION == "dev"                     # from source: no _version.py
+    app.note_version(); assert app.updated is None    # dev: nothing to compare
+    real, S.VERSION = S.VERSION, "0.2.0"          # as a built release
     app.save_settings(version="0.0.1"); app.updated = None
     app.note_version()                            # first start after updating from 0.0.1
     assert app.updated == {"from": "0.0.1", "version": S.VERSION, "notes": []}, app.updated
@@ -224,6 +230,7 @@ def test_version():                                # after test_layouts: setting
     assert app.updated is None                    # shown once only
     app.save_settings(version="99.0.0"); app.note_version()   # an older version again: no notice, just remember
     assert app.updated is None and app.load_settings()["version"] == S.VERSION
+    S.VERSION = real
     print("version memory ok")
 
 

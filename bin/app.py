@@ -127,6 +127,8 @@ def note_version():
     """At start: remember this version in settings.json. Started for the first time after an update: keep
     `updated` until the dashboard has shown "Updated to vX" (then do=seen_updated saves the version)."""
     global updated
+    if S.VERSION == "dev":             # from source: no release to compare with
+        return
     last = load_settings().get("version")
     if isinstance(last, str) and newer(S.VERSION, last):
         updated = {"from": last, "version": S.VERSION, "notes": []}
@@ -139,6 +141,10 @@ def check_update():
     """Once at start: is there a newer MotorHub release, and what's in it? Also the notes of what came with
     this version after an update. Offline or no release: nothing happens."""
     global update, checked
+    if S.VERSION == "dev":
+        checked = True
+        S.log("update check skipped: dev version (running from source)")
+        return
     try:
         req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases?per_page=20", headers={"User-Agent": "MotorHub"})
         with urllib.request.urlopen(req, timeout=10) as r:

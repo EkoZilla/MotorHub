@@ -125,12 +125,12 @@ Then start the app with `./MotorHub.sh` (Linux) or `MotorHub.bat` (Windows), or
 Tests: `./venv/bin/python bin/test_connector.py`. The code and its data files are in `bin/`.
 
 ## Build
-`pip install pyinstaller` in the venv, then `python bin/build.py` makes `dist/motortown` (or
-`dist/motortown.exe`) for the OS it runs on. The GitHub Actions workflow `build` makes both: run it
-from the Actions tab or push a `v*` tag, then download the artifacts. Set `VERSION` in `bin/store.py`
-to the release tag before tagging (`v0.2.0` -> `"0.2.0"`): the build stops if they differ, because a
-wrong number would make the app report itself out of date forever. Write the release notes as headings,
-bullets, **bold** and `code`: that is what the app's What's new window shows.
+`pip install pyinstaller` in the venv, then `python bin/build.py 0.2.0` makes `dist/motortown` (or
+`dist/motortown.exe`) version 0.2.0 for the OS it runs on. The GitHub Actions workflow `build` makes
+both: push a tag like `v0.2.0` and the apps get version 0.2.0 from it, nothing to edit by hand. Builds
+without a version (run from the Actions tab, or `build.py` alone) and running from source are `dev`:
+they skip the update check. Write the release notes as headings, bullets, **bold** and `code`: that is
+what the app's What's new window shows.
 
 ## Parts list
 `bin/parts.csv`: every part in the game (889, exported once from game build 26722054) with type, cost, mass,

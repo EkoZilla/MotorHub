@@ -18,7 +18,10 @@ from collections import deque
 
 import protocol
 
-VERSION = "0.1.0"           # this build; bump with each GitHub release tag (v0.1.0)
+try:
+    from _version import VERSION    # "0.2.0": written by bin/build.py from the release tag, only into the built app
+except ImportError:
+    VERSION = "dev"                 # running from source, or a build without a tag
 KEEP_INTERVAL_S = 0.045      # ~20 Hz kept out of 60 Hz received
 MAX_DT = 0.25                # cap per-sample time weight so gaps don't inflate fractions
 G = 9.81

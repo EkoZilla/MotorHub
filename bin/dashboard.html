@@ -1173,8 +1173,10 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--hdr', $('
 // App menu: only when MotorHub runs as the app (its own window), not for a dashboard served by Claude's connector
 // the update check runs in the background at start, so ask again a little later
 const appInfo = () => fetch('/api/app').then(r => r.json()).then(d => {
-  $('appnav').hidden = !d.app; $('ver').textContent = 'v' + d.version;
-  $('setver').textContent = `You're running MotorHub v${d.version}.` + (d.update ? ` ${d.update.version} is out.` : '');
+  $('appnav').hidden = !d.app; const ver = d.version === 'dev' ? 'dev' : 'v' + d.version;
+  $('ver').textContent = ver;
+  $('setver').textContent = d.version === 'dev' ? "You're running MotorHub from source (dev): no update check." :
+    `You're running MotorHub ${ver}.` + (d.update ? ` ${d.update.version} is out.` : '');
   if (d.updated && d.checked) showRel('updated', d.updated);   // first start after an update: what came with it, once
   if (d.update) {
     const u = $('updbtn'); u.hidden = false; u.textContent = `MotorHub ${d.update.version} is out (you have ${d.version})`;

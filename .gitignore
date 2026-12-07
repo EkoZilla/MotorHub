@@ -5,6 +5,7 @@ dist/
 *.spec
 .claude/
 MotorHub/
+bin/_version.py
 # loose files of older versions (moved into MotorHub/ at the next start)
 layouts.json
 settings.json
