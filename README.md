@@ -72,9 +72,5 @@ Then **get in the driver's seat**. The game only sends data while you are drivin
 sitting as a passenger, menus and pause send nothing, so the dashboard shows "waiting for game" or
 "stream stopped" until you drive again. That is normal, not an error.
 
-> [!TIP]
-> **Next:** the **[Full guide](docs/GUIDE.md)** for the game on another PC or console, Claude,
-> recordings, your own dashboards, running from source and building.
-
 ## License
 GPL-3.0, see `LICENSE`.
