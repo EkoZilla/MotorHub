@@ -1240,7 +1240,6 @@ $('guidebtn').onclick = e => {   // the app window opens it in the system browse
 };
 for (const b of document.querySelectorAll('#appnav .navi')) b.onclick = async () => {
   if (b.dataset.do === 'settings') return showSettings(true);
-  if (b.dataset.do === 'quit' && !confirm('Close MotorHub? Telemetry stops being received.')) return;
   let msg;
   try {
     msg = (await (await fetch('/api/app', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({do: b.dataset.do})})).json());
