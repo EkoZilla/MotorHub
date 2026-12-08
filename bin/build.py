@@ -13,7 +13,7 @@ import os
 import re
 import sys
 
-DATA = ("dashboard.html", "overlay.html", "TUNING_GUIDE.md", "parts.csv")
+DATA = ("dashboard.html", "overlay.html", "tires.js", "TUNING_GUIDE.md", "parts.csv")
 HERE = os.path.dirname(os.path.abspath(__file__))              # bin/; PyInstaller reads paths relative to the spec, so all absolute
 ROOT = os.path.dirname(HERE)
 VERSION_FILE = os.path.join(HERE, "_version.py")

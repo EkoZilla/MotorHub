@@ -566,6 +566,7 @@ html.strip :focus-visible{outline-color:var(--txt)}
   </section>
 </div>
 
+<script src="/tires.js"></script>
 <script>
 const VIEW = new URLSearchParams(location.search).get('view');   // the overlay shows this dashboard alone
 if (VIEW) { document.documentElement.classList.add('view'); document.body.classList.add('view'); }
@@ -605,18 +606,6 @@ function flat(o, p = '', out = []) {
 const clamp01 = f => Math.max(0, Math.min(1, f || 0));
 const setV = (id, frac) => $(id).style.height = clamp01(frac) * 100 + '%';
 const heat = (t, lo, hi) => `rgb(${rampRGB(clamp01((t - lo) / (hi - lo)), TIRE).map(Math.round).join(',')})`;   // brake chips and track-map speed: the tire colours
-// tires: light blue cold, blue cool, yellow medium, orange warm, red hot, blended smoothly (40 to 130 °C); off-road (grass, dirt,
-// sand, mud) mostly brown, still tinted by the heat. Same in dashboard.html and overlay.html
-const TIRE = [[0, 134, 187, 216], [0.2, 11, 123, 193], [0.4, 237, 196, 19], [0.58, 237, 196, 19], [0.78, 244, 120, 79], [1, 216, 96, 101]];
-const OFFROAD = [1, 2, 10, 11], BROWN = [110, 72, 38];
-function rampRGB(f, R) {
-  const j = Math.max(1, R.findIndex(r => r[0] >= f)), a = R[j - 1], b = R[j], m = (f - a[0]) / (b[0] - a[0]);
-  return [1, 2, 3].map(i => a[i] + (b[i] - a[i]) * m);
-}
-function tireCol(c, surface) {
-  const h = rampRGB(Math.max(0, Math.min(1, (c - 40) / 90)), TIRE), off = OFFROAD.includes(surface);
-  return `rgb(${h.map((v, i) => Math.round(off ? v * .35 + BROWN[i] * .65 : v)).join(',')})`;
-}
 // tile: [label, value text, unit, bar fraction or null, bar colour]
 const tiles = rows => rows.map(([k, v, unit, f, col]) =>
   `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${esc(v)}<small>${esc(unit || '')}</small></div>` +
@@ -1426,7 +1415,7 @@ function fillSettings(st) {
       `<button type="button" class="tb ghost" id="copyip">Copy</button>, Telemetry Port ${port}.</li>` +
       (mode === 'custom' ? `<li>Above, type the address of the PC running the game (in its network settings) and press Save.</li>` : '') +
       `<li>${fw}</li><li>Drive. The line below turns green when data comes in.</li></ol>`;
-  if ($('copyip')) $('copyip').onclick = () => navigator.clipboard.writeText(addr)
+  if ($('copyip')) $('copyip').onclick = () => Promise.resolve().then(() => navigator.clipboard.writeText(addr))   // no clipboard in this web view: the fallback text too
     .then(() => { $('copyip').textContent = 'Copied'; }, () => { $('copyip').textContent = 'Select and copy it'; });
   liveStatus(st);
 }

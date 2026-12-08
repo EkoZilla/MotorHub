@@ -105,6 +105,9 @@ def make_handler(store):
                 if u.path == "/overlay":
                     with open(S.resource("overlay.html"), "rb") as f:
                         return self._send(200, f.read(), "text/html")
+                if u.path == "/tires.js":   # tire colours, shared by both pages
+                    with open(S.resource("tires.js"), "rb") as f:
+                        return self._send(200, f.read(), "text/javascript")
                 if u.path == "/api/live":
                     return self._send(200, {"status": store.status(), "snap": store.snapshot()})
                 if u.path == "/api/full":
