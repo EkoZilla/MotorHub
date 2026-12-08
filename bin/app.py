@@ -38,6 +38,7 @@ SYSTEM_LIBS = ("libgtk-3.so.0", "libwebkit2gtk-4.1.so.0", "libgobject-2.0.so.0",
 HOTKEY = "Ctrl+Shift+O"    # locks and unlocks the overlay, also while the game has the focus
 REPO = "EkoZilla/MotorHub"
 GUIDE = f"https://github.com/{REPO}/blob/main/docs/GUIDE.md"
+save_main = None             # Windows: saves the main window's size; Quit runs it, as it closes no window
 store = sim = claude = None   # sim and claude: processes started from the dashboard, stopped when the app closes
 URL = f"http://localhost:{os.environ.get('MT_DASH_PORT', '8765')}"
 HUD = "MotorHub HUD"       # the overlay window's title (Windows finds it by this)
@@ -361,6 +362,11 @@ def action(do, body=None):
         return {"ok": True, "message": f"Opened the {update['version']} download page."}
     if do == "quit":
         store.stop_recording()
+        if WIN:       # os._exit below runs no window events, so their closing saves happen here
+            if hud:
+                win_save(hud)
+            if save_main:
+                save_main()
         cleanup()
         threading.Timer(0.3, os._exit, (0,)).start()   # after the reply is sent
         return {"ok": True, "message": "MotorHub closed."}
@@ -485,6 +491,7 @@ def x11_hotkey():
     x.XGrabKey.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_uint, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_int)
     x.XSync.argtypes, x.XPending.argtypes = (ctypes.c_void_p, ctypes.c_int), (ctypes.c_void_p,)
     x.XNextEvent.argtypes, x.XSetErrorHandler.restype = (ctypes.c_void_p, ctypes.c_void_p), ctypes.c_void_p
+    x.XkbSetDetectableAutoRepeat.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p)
     dpy = x.XOpenDisplay(None)
     if not dpy:
         return None
@@ -493,18 +500,21 @@ def x11_hotkey():
     old = x.XSetErrorHandler(on_error)
     for locks in (0, 2, 16, 18):              # Ctrl+Shift (4|1), also with Caps Lock (2) and Num Lock (16) on
         x.XGrabKey(dpy, code, 4 | 1 | locks, root, 0, 1, 1)   # GrabModeAsync for pointer and keyboard
+    x.XkbSetDetectableAutoRepeat(dpy, 1, None)   # a held key sends no releases in between, so repeats can be told apart
     x.XSync(dpy, 0)
     x.XSetErrorHandler(ctypes.c_void_p(old))  # back to GTK's
     if failed:
         S.log(f"overlay: {HOTKEY} is taken by another program")
         return None
-    ev = (ctypes.c_long * 24)()               # an XEvent; its first int is the type
+    ev, down = (ctypes.c_long * 24)(), [False]   # an XEvent (its first int is the type); the key is held
 
     def pressed():
         hit = False
         while x.XPending(dpy):
             x.XNextEvent(dpy, ev)
-            hit = hit or ctypes.c_int.from_buffer(ev).value == 2   # KeyPress
+            kind = ctypes.c_int.from_buffer(ev).value
+            hit = hit or (kind == 2 and not down[0])   # KeyPress, not a repeat of a held key
+            down[0] = kind == 2 if kind in (2, 3) else down[0]
         return hit
     return pressed
 
@@ -632,10 +642,12 @@ def webview_window(url):
         win.events.maximized += lambda: big.__setitem__(0, True)
         win.events.minimized += lambda: big.__setitem__(0, True)
         win.events.restored += lambda: big.__setitem__(0, False)
-        def closing():   # the size is saved once, at close; returns nothing: False would stop the close
+        def closing():   # the size is saved once, at close (or Quit); returns nothing: False would stop the close
             if not big[0]:
                 save_settings(window={"w": win.width, "h": win.height})
+        global save_main
         win.events.closing += closing
+        save_main = closing
         webview.start()
         return True
     except Exception as e:
