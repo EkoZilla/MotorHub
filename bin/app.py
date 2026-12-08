@@ -361,12 +361,13 @@ class DWM_BLURBEHIND(ctypes.Structure):
 
 
 def see_through(w, locked, g, game):
-    """Windows: make the HUD window really see-through, and when locked let clicks go through it. pywebview's
-    transparent only clears WebView2's own background; the form behind it paints solid grey (except, by luck, the
-    first one), and Windows 11 adds its system backdrop under that (switched off first). Blur-behind with an empty
-    region (no blur) makes DWM use each pixel's alpha, and a black form is alpha 0 there. Waits for the page: the shown event can fire before a handler is added. By the window's own
-    handle: while Lock swaps windows, two share the title. Also puts back its size and always-on-top, which the
-    steps before lose, and keeps it above the game while it is open, even a game that is itself always on top."""
+    """Windows: make the HUD window really see-through, and when locked let clicks go through it. pywebview's transparent
+    only clears WebView2's own background; the form behind it paints solid grey (except, by luck, the first one),
+    and Windows 11 adds its system backdrop under that (switched off first). Blur-behind with an empty region (no
+    blur) makes DWM use each pixel's alpha, and a black form is alpha 0 there. Waits for the page: the shown event
+    can fire before a handler is added. By the window's own handle: while Lock swaps windows, two share the title.
+    Also puts back its size and always-on-top, which the steps before lose, and keeps it above the game while it is
+    open, even a game that is itself always on top."""
     try:
         if not w.events.loaded.wait(20):
             return
