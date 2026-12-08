@@ -102,6 +102,9 @@ def make_handler(store):
                 if u.path == "/":
                     with open(S.resource("dashboard.html"), "rb") as f:
                         return self._send(200, f.read(), "text/html")
+                if u.path == "/overlay":
+                    with open(S.resource("overlay.html"), "rb") as f:
+                        return self._send(200, f.read(), "text/html")
                 if u.path == "/api/live":
                     return self._send(200, {"status": store.status(), "snap": store.snapshot()})
                 if u.path == "/api/full":
@@ -123,7 +126,8 @@ def make_handler(store):
                     app = sys.modules.get("app")
                     return self._send(200, {"app": bool(app), "version": S.VERSION, "update": app and app.update,
                                             "updated": app and app.updated, "checked": app and app.checked,
-                                            "settings": app and app.settings_info()})
+                                            "settings": app and app.settings_info(),
+                                            "overlay": app and app.hud_state()})
                 if u.path == "/api/runs":
                     return self._send(200, self._src(q).run_list())
                 if u.path == "/api/laps":

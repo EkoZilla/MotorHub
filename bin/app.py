@@ -37,6 +37,10 @@ SYSTEM_LIBS = ("libgtk-3.so.0", "libwebkit2gtk-4.1.so.0", "libgobject-2.0.so.0")
 REPO = "EkoZilla/MotorHub"
 GUIDE = f"https://github.com/{REPO}/blob/main/docs/GUIDE.md"
 store = sim = claude = None   # sim and claude: processes started from the dashboard, stopped when the app closes
+URL = f"http://localhost:{os.environ.get('MT_DASH_PORT', '8765')}"
+HUD = "MotorHub HUD"       # the overlay window's title (Windows finds it by this)
+hud = None                 # the overlay: Linux its own process (--overlay), Windows a pywebview window
+hud_open = hud_locked = False
 
 
 update = None              # newer release on GitHub: {"version", "url", "notes"}, found at start
@@ -195,6 +199,71 @@ def kill(proc):
 def cleanup():
     kill(sim)
     kill(claude)
+    kill(None if WIN else hud)
+
+
+def hud_state():
+    up = hud_open and (hud is not None if WIN else running(hud))
+    return {"open": up, "locked": up and hud_locked}
+
+
+def overlay(cmd):
+    """The HUD over the game. App menu: open it (movable) or unlock it; its own buttons: lock (clicks go through) or close."""
+    global hud, hud_open, hud_locked
+    up = hud_state()["open"]
+    if cmd == "close":
+        hud_open = False
+        if WIN and hud:
+            win_hud(None)
+        return {"ok": True, "message": "Overlay closed."}
+    if cmd == "lock":
+        if not up:
+            return {"ok": False, "message": "The overlay is not open."}
+        hud_locked = True
+        if WIN:
+            win_hud(True)
+        return {"ok": True, "message": "Overlay locked: clicks go to the game. Unlock it from the App menu."}
+    if up and not hud_locked:
+        return {"ok": True, "message": "The overlay is open: move it, then press Lock on it."}
+    hud_open, hud_locked = True, False
+    if WIN:
+        win_hud(False)
+    elif not up:   # own process on X11 (XWayland on a Wayland desktop): there "always on top" works, as for the game
+        env = dict(os.environ, GDK_BACKEND="x11") if os.environ.get("DISPLAY") else None
+        hud = subprocess.Popen(SELF + ["--overlay"], env=env, start_new_session=True)
+    return {"ok": True, "message": "Overlay open: move and resize it over the game, then press Lock on it. "
+                                   "The game must run windowed or borderless, not fullscreen."}
+
+
+def win_hud(locked):
+    """Windows: replace the HUD window. Unlocked a normal window to move and size; locked frameless, transparent,
+    on top and click-through at the same place. None: close it. Position and size are kept in settings.json."""
+    global hud
+    import webview
+    if hud:
+        old, hud = hud, None
+        save_settings(overlay={"x": old.x, "y": old.y, "w": old.width, "h": old.height})
+        old.destroy()
+    if locked is None:
+        return
+    g = load_settings().get("overlay") or {}
+    w = webview.create_window(HUD, URL + "/overlay", width=g.get("w", 540), height=g.get("h", 200), x=g.get("x"), y=g.get("y"),
+                              on_top=True, frameless=locked, transparent=locked, easy_drag=False, background_color="#05070d")
+    if locked:
+        w.events.shown += click_through
+
+    def closed():   # closed with the window's own X while unlocked
+        global hud, hud_open
+        if hud is w:
+            hud, hud_open = None, False
+    w.events.closed += closed
+    hud = w
+
+
+def click_through():
+    u = ctypes.windll.user32
+    h = u.FindWindowW(None, HUD)
+    u.SetWindowLongW(h, -20, u.GetWindowLongW(h, -20) | 0x80000 | 0x20)   # GWL_EXSTYLE |= WS_EX_LAYERED | WS_EX_TRANSPARENT
 
 
 def action(do, body=None):
@@ -230,6 +299,8 @@ def action(do, body=None):
             dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)
         claude = subprocess.Popen(cmd, **io)
         return {"ok": True, "message": "Claude opened in a terminal window."}
+    if do == "overlay":
+        return overlay((body or {}).get("cmd"))
     if do == "seen_updated":
         save_settings(version=S.VERSION)
         updated = None
@@ -248,17 +319,35 @@ def action(do, body=None):
     raise ValueError(f"unknown action {do!r}")
 
 
-def gtk_window(url):
-    """Linux: a GTK window with a WebKit view, through the system libraries. False if they are missing."""
+class GdkRGBA(ctypes.Structure):
+    _fields_ = [(c, ctypes.c_double) for c in "rgba"]
+
+
+TICK = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)
+
+
+def gtk_libs():
+    """The system's GTK, WebKitGTK and GObject (their dependencies' functions too, e.g. GLib and cairo), or None."""
     if getattr(sys, "frozen", False):   # built app: WebKit's helper processes must load the system libraries, not the bundled ones
         os.environ["LD_LIBRARY_PATH"] = os.environ.get("LD_LIBRARY_PATH_ORIG", "")
     try:   # names from a tuple, not literals: PyInstaller would otherwise bundle WebKit (~150 MB) into the app
         gtk, wk, gobj = (ctypes.CDLL(n) for n in SYSTEM_LIBS)
     except OSError:
-        return False
+        return None
     if not gtk.gtk_init_check(None, None):
+        return None
+    for f in (gtk.gtk_window_new, wk.webkit_web_view_new, gtk.gtk_widget_get_screen, gtk.gdk_screen_get_rgba_visual,
+              gtk.cairo_region_create):
+        f.restype = ctypes.c_void_p
+    return gtk, wk, gobj
+
+
+def gtk_window(url):
+    """Linux: a GTK window with a WebKit view, through the system libraries. False if they are missing."""
+    libs = gtk_libs()
+    if not libs:
         return False
-    gtk.gtk_window_new.restype = wk.webkit_web_view_new.restype = ctypes.c_void_p
+    gtk, wk, gobj = libs
     win, view = ctypes.c_void_p(gtk.gtk_window_new(0)), ctypes.c_void_p(wk.webkit_web_view_new())
     gtk.gtk_window_set_title(win, b"MotorHub")
     gtk.gtk_window_set_default_size(win, 1440, 900)
@@ -268,6 +357,68 @@ def gtk_window(url):
     gtk.gtk_widget_show_all(win)
     gtk.gtk_main()
     return True
+
+
+def overlay_main():
+    """Linux HUD process (motortown --overlay, started by the app): a transparent window kept above the game.
+    Follows the app's overlay state: unlocked has a title bar to move and resize it; locked has none and
+    lets clicks through. Closes when the app closes it or is gone. Position and size are kept in settings.json."""
+    libs = gtk_libs()
+    if not libs:
+        sys.exit("The overlay needs GTK 3 and WebKitGTK 4.1.")
+    gtk, wk, gobj = libs
+    g = load_settings().get("overlay") or {}
+    win = ctypes.c_void_p(gtk.gtk_window_new(0))
+    gtk.gtk_window_set_title(win, HUD.encode())
+    gtk.gtk_window_set_default_size(win, int(g.get("w", 540)), int(g.get("h", 200)))
+    if "x" in g:
+        gtk.gtk_window_move(win, int(g["x"]), int(g["y"]))
+    gtk.gtk_window_set_keep_above(win, 1)
+    gtk.gtk_window_set_skip_taskbar_hint(win, 1)
+    gtk.gtk_window_set_skip_pager_hint(win, 1)
+    vis = gtk.gdk_screen_get_rgba_visual(ctypes.c_void_p(gtk.gtk_widget_get_screen(win)))
+    if vis:   # a compositor: see-through background
+        gtk.gtk_widget_set_visual(win, ctypes.c_void_p(vis))
+        gtk.gtk_widget_set_app_paintable(win, 1)
+    view = ctypes.c_void_p(wk.webkit_web_view_new())
+    wk.webkit_web_view_set_background_color(view, ctypes.byref(GdkRGBA(0, 0, 0, 0)))
+    gtk.gtk_container_add(win, view)
+    wk.webkit_web_view_load_uri(view, (URL + "/overlay").encode())
+    gobj.g_signal_connect_data(win, b"destroy", ctypes.cast(gtk.gtk_main_quit, ctypes.c_void_p), None, None, 0)
+    gtk.gtk_widget_show_all(win)
+    locked = [False]
+
+    def save():
+        x, y, w, h = (ctypes.c_int() for _ in range(4))
+        gtk.gtk_window_get_position(win, ctypes.byref(x), ctypes.byref(y))
+        gtk.gtk_window_get_size(win, ctypes.byref(w), ctypes.byref(h))
+        save_settings(overlay={"x": x.value, "y": y.value, "w": w.value, "h": h.value})
+
+    @TICK
+    def tick(_):
+        try:
+            with urllib.request.urlopen(URL + "/api/app", timeout=1) as r:
+                o = json.load(r).get("overlay") or {}
+        except (OSError, ValueError):
+            o = {}                       # the app is gone
+        if not o.get("open"):
+            save()
+            gtk.gtk_main_quit()
+            return 0
+        if o.get("locked") != locked[0]:
+            locked[0] = bool(o.get("locked"))
+            if locked[0]:
+                save()
+            gtk.gtk_window_set_decorated(win, int(not locked[0]))
+            gtk.gtk_window_set_accept_focus(win, int(not locked[0]))
+            region = ctypes.c_void_p(gtk.cairo_region_create()) if locked[0] else None   # empty input area: clicks go through
+            gtk.gtk_widget_input_shape_combine_region(win, region)
+            if region:
+                gtk.cairo_region_destroy(region)
+        return 1
+
+    gobj.g_timeout_add(300, tick, None)
+    gtk.gtk_main()
 
 
 def webview_window(url):
@@ -288,7 +439,7 @@ def main():
         k = ctypes.windll.kernel32    # double-clicked: drop the empty console window, keep it when started from a terminal
         if k.GetConsoleProcessList((ctypes.c_uint * 2)(), 2) == 1:
             k.FreeConsole()
-    url = f"http://localhost:{os.environ.get('MT_DASH_PORT', '8765')}"
+    url = URL
     try:
         conf = load_settings()
         saved = conf.get("bind")

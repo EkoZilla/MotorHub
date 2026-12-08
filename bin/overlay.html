@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MotorHub HUD</title>
+<style>
+/* the HUD over the game: transparent page, everything scales with the window width */
+:root{--plate:rgba(5,7,13,.72);--line:rgba(120,150,200,.22);--txt:#e3ecff;--dim:#7d8cab;--cy:#22d3ee;--ok:#2bd46a;--warn:#ffb020;--bad:#ff4545;--rpm:#facc15;--spd:#3d8bff;
+--mono:'JetBrains Mono','Fira Code',ui-monospace,Consolas,monospace}
+html{font-size:calc(100vw / 36);background:transparent;color-scheme:dark}
+body{margin:0;background:transparent;color:var(--txt);font:1rem/1.2 system-ui,Segoe UI,Roboto,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+#hud{margin:.25rem;padding:.35rem .5rem .45rem;background:var(--plate);border:1px solid var(--line);border-radius:.35rem}
+#leds{display:flex;gap:.18rem;height:.45rem;margin-bottom:.35rem}
+#leds i{flex:1;border-radius:.1rem;background:rgba(255,255,255,.07)}
+#leds.flash i.on{animation:fl .12s steps(1) infinite}
+@keyframes fl{50%{opacity:.15}}
+#main{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:.6rem}
+.big{font:800 2.6rem/1 var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.04em}
+.u{font:600 .55rem var(--mono);color:var(--dim)}
+#gear{font:900 4.4rem/1 var(--mono);color:var(--cy);min-width:3.2rem;text-align:center}
+#gear.shift{color:var(--bad)}
+#spdbox{text-align:right}
+#rpmbox{display:flex;gap:.5rem;align-items:center}
+.ped{display:flex;gap:.2rem;height:2.9rem}
+.ped b{width:.4rem;background:rgba(255,255,255,.07);border-radius:.1rem;display:flex;align-items:flex-end;overflow:hidden}
+.ped b i{display:block;width:100%}
+#thr{background:var(--ok)}#brk{background:var(--bad)}
+#rpm{font:700 1.3rem/1 var(--mono);font-variant-numeric:tabular-nums}
+#flags{display:flex;gap:.25rem;margin-top:.25rem}
+#flags span{font:700 .5rem var(--mono);padding:.05rem .25rem;border-radius:.1rem;color:#05070d;background:var(--warn)}
+#flags span[hidden]{display:none}
+#row{display:grid;grid-template-columns:auto 1fr auto;gap:.7rem;align-items:end;margin-top:.35rem;padding-top:.3rem;border-top:1px solid var(--line)}
+.k{font:600 .5rem system-ui,sans-serif;color:var(--dim)}
+.v{font:700 .85rem var(--mono);font-variant-numeric:tabular-nums}
+#laps{display:grid;grid-template-columns:repeat(3,auto);gap:0 .7rem;justify-content:center}
+#best{color:#c084fc}
+#tires{display:grid;grid-template-columns:repeat(2,1.9rem);gap:.15rem}
+#tires i{font:700 .55rem/1.5 var(--mono);text-align:center;border-radius:.12rem;color:#05070d;font-style:normal}
+#wait{font:600 .7rem system-ui,sans-serif;color:var(--dim);text-align:center;padding:.6rem 0}
+/* unlocked: shown so it can be placed; locked: clicks go through to the game */
+#bar{display:none;margin:.25rem;gap:.4rem;align-items:center;font:600 .55rem system-ui,sans-serif;color:var(--txt)}
+body.unlocked #bar{display:flex}
+body.unlocked #hud{outline:2px dashed var(--cy);outline-offset:2px}
+#bar span{flex:1;color:var(--dim)}
+#bar button{font:700 .55rem system-ui,sans-serif;padding:.15rem .6rem;border-radius:.15rem;border:1px solid var(--cy);background:rgba(5,7,13,.85);color:var(--cy);cursor:pointer}
+#bar button:focus-visible{outline:2px solid var(--txt)}
+</style>
+</head>
+<body>
+<div id="bar"><span id="how">Move and resize the window, then lock it.</span><button id="lock">Lock</button><button id="close">Close</button></div>
+<div id="hud">
+  <div id="leds"></div>
+  <div id="wait">Waiting for the game&hellip;</div>
+  <div id="live" hidden>
+    <div id="main">
+      <div id="spdbox"><div class="big" id="spd">0</div><div class="u">km/h</div></div>
+      <div id="gear">N</div>
+      <div id="rpmbox">
+        <div class="ped"><b><i id="thr"></i></b><b><i id="brk"></i></b></div>
+        <div><div id="rpm">0</div><div class="u">rpm</div>
+          <div id="flags"><span id="fabs" hidden>ABS</span><span id="ftc" hidden>TC</span><span id="flim" hidden>LIM</span><span id="fhot" hidden>HOT</span></div></div>
+      </div>
+    </div>
+    <div id="row">
+      <div><div class="k">Fuel</div><div class="v" id="fuel">-</div></div>
+      <div id="laps">
+        <div class="k">Lap</div><div class="k">Last</div><div class="k">Best</div>
+        <div class="v" id="cur">-</div><div class="v" id="last">-</div><div class="v" id="best">-</div>
+      </div>
+      <div id="tires"></div>
+    </div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id), N = 15;
+$('leds').innerHTML = '<i></i>'.repeat(N);
+const leds = [...$('leds').children];
+const ledCol = i => i < 6 ? '#2bd46a' : i < 11 ? '#facc15' : '#ff4545';
+const lap = s => s == null || s <= 0 ? '-' : `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+const tireCol = c => c < 50 ? '#3d8bff' : c < 95 ? '#2bd46a' : c < 115 ? '#ffb020' : '#ff4545';
+
+function render(snap) {
+  const live = snap && !snap.error;
+  $('wait').hidden = live; $('live').hidden = !live;
+  if (!live) { leds.forEach(l => { l.className = ''; l.style.background = ''; }); return; }
+  const f = snap.max_rpm ? snap.rpm / snap.max_rpm : 0, lit = Math.round(Math.max(0, (f - .55) / .4) * N);
+  leds.forEach((l, i) => { const on = i < lit; l.className = on ? 'on' : ''; l.style.background = on ? ledCol(i) : ''; });
+  $('leds').classList.toggle('flash', f > .95);
+  const g = snap.gear;
+  $('gear').textContent = g < 0 ? 'R' : g === 0 ? 'N' : g;
+  $('gear').classList.toggle('shift', f > .95);
+  $('spd').textContent = Math.round(snap.speed_kmh);
+  $('rpm').textContent = Math.round(snap.rpm);
+  $('thr').style.height = (snap.throttle * 100) + '%';
+  $('brk').style.height = (snap.brake * 100) + '%';
+  const a = snap.aids || {};
+  $('fabs').hidden = !a.abs; $('ftc').hidden = !a.tc; $('flim').hidden = !a.limiter; $('fhot').hidden = !a.overheat;
+  $('fuel').textContent = snap.fuel_l == null ? '-' : `${Math.round(snap.fuel_l)} L` + (snap.fuel_cap_l ? ` ${Math.round(100 * snap.fuel_l / snap.fuel_cap_l)}%` : '');
+  const r = snap.race || {};
+  $('cur').textContent = lap(r.lap_time_s); $('last').textContent = lap(r.last_lap_s); $('best').textContent = lap(r.best_lap_s);
+  const w = Object.entries(snap.wheels || {}).slice(0, 4);   // a truck's first axles; the dashboard shows all of them
+  $('tires').innerHTML = w.map(([k, t]) => `<i style="background:${tireCol(t.tire_c)}" title="${k}">${Math.round(t.tire_c)}°</i>`).join('');
+}
+async function poll() {
+  try { render((await (await fetch('/api/live')).json()).snap); } catch (e) { render(null); }
+  setTimeout(poll, 100);
+}
+async function mode() {   // locked or not, from the app
+  try {
+    const o = (await (await fetch('/api/app')).json()).overlay || {};
+    document.body.classList.toggle('unlocked', !o.locked);
+    if (o.hint) $('how').textContent = o.hint;
+  } catch (e) {}
+}
+const modeLoop = () => mode().then(() => setTimeout(modeLoop, 1000));
+const act = cmd => fetch('/api/app', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({do: 'overlay', cmd})}).then(mode);
+$('lock').onclick = () => act('lock');
+$('close').onclick = () => act('close');
+poll(); modeLoop();
+</script>
+</body>
+</html>

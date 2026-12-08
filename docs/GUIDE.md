@@ -37,6 +37,16 @@ The sidebar on the left lists your dashboards; the blue arrows at its bottom fol
 Layouts are saved in `MotorHub/layouts.json`, so they survive browser changes and move with the folder.
 On a phone-sized screen the panels stack in one column and editing is off.
 
+## Overlay over the game
+
+App menu > **Overlay** opens a small see-through HUD (gear, speed, shift lights, pedals, fuel, lap times, tire temperatures) that stays on top of the game.
+
+1. Run the game **windowed or borderless**. Nothing can be drawn over exclusive fullscreen.
+2. Move and resize the HUD by its title bar and edges, then press **Lock** on it. Locked, it has no frame and your clicks go through to the game.
+3. To move it again, press **Overlay** in the App menu. **Close** on the HUD closes it. Its place and size are kept.
+
+On Linux the HUD runs as an X11 window (XWayland on a Wayland desktop), the same as the game under Proton, so it can stay above it.
+
 ## Your files
 Everything MotorHub saves is in one folder called `MotorHub`, next to the app:
 
