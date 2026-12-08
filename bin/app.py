@@ -363,8 +363,8 @@ class DWM_BLURBEHIND(ctypes.Structure):
 def see_through(w, locked, g, game):
     """Windows: make the HUD window really see-through, and when locked let clicks go through it. pywebview's
     transparent only clears WebView2's own background; the form behind it paints solid grey (except, by luck, the
-    first one). Blur-behind with an empty region (no blur) makes DWM use each pixel's alpha, and a black form is
-    alpha 0 there. Waits for the page: the shown event can fire before a handler is added. By the window's own
+    first one), and Windows 11 adds its system backdrop under that (switched off first). Blur-behind with an empty
+    region (no blur) makes DWM use each pixel's alpha, and a black form is alpha 0 there. Waits for the page: the shown event can fire before a handler is added. By the window's own
     handle: while Lock swaps windows, two share the title. Also puts back its size and always-on-top, which the
     steps before lose, and keeps it above the game while it is open, even a game that is itself always on top."""
     try:
@@ -378,6 +378,11 @@ def see_through(w, locked, g, game):
         gdi.CreateRectRgn.restype = ctypes.c_void_p
         f = w.native   # the WinForms form behind the pywebview window
         h = ctypes.c_void_p(f.Handle.ToInt64())
+        # Windows 11 fills a window's see-through parts with its system backdrop (flat #202020 in dark mode, Mica
+        # tint otherwise), so blur-behind alone came out opaque grey. DWMWA_SYSTEMBACKDROP_TYPE (38) = DWMSBT_NONE (1)
+        # turns that off. Windows 10 doesn't know the attribute and just returns an error: nothing to undo there.
+        nb = ctypes.c_int(1)
+        ctypes.WinDLL("dwmapi").DwmSetWindowAttribute(h, 38, ctypes.byref(nb), 4)
         bb = DWM_BLURBEHIND(1 | 2, 1, gdi.CreateRectRgn(0, 0, -1, -1), 0)   # DWM_BB_ENABLE | DWM_BB_BLURREGION
         r = ctypes.windll.dwmapi.DwmEnableBlurBehindWindow(h, ctypes.byref(bb))
         f.Invoke(Action(lambda: setattr(f, "BackColor", Color.Black)))

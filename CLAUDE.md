@@ -41,6 +41,13 @@ When testing by hand from source, the app's files land in MotorHub/ in the proje
 No game needed: `./venv/bin/python bin/motortown.py` (app window), or `bin/motortown.py --dashboard` and `bin/motortown.py --simulate --seconds 60`, open http://localhost:8765
 Build: `./venv/bin/pip install pyinstaller && ./venv/bin/python bin/build.py` -> dist/motortown
 
+Windows (PowerShell; the commands above are Linux/macOS only: the venv lives in venv\Scripts, not venv/bin):
+- Venv: `python -m venv venv; venv\Scripts\pip install -r requirements.txt` (installs pywebview for the app window; without it the app logs "No module named 'webview'" and opens the browser).
+- Tests: `$env:MT_DASH = "0"; venv\Scripts\python bin\test_connector.py`
+- Run: `venv\Scripts\python bin\motortown.py` (or MotorHub.bat, which uses venv\Scripts\pythonw.exe if present), `--dashboard`, `--simulate --seconds 60`
+- Build: `venv\Scripts\pip install pyinstaller; venv\Scripts\python bin\build.py` -> dist\motortown.exe
+- Only one copy can run at a time: a second start logs "telemetry port busy" (UDP 33330 is taken).
+
 ## Rules / gotchas
 - Never print to stdout in server code: MCP stdio owns it. Log to stderr (store.log).
 - Read data files through store.resource(), never next to __file__: the built app unpacks them to a temp dir.
@@ -56,4 +63,4 @@ Build: `./venv/bin/pip install pyinstaller && ./venv/bin/python bin/build.py` ->
 - Telemetry vehicle_key matches the vehicle class short name ("Fortem").
 
 ## Status
-Decoder matches the game's official sample packets and decoded a real game stream (2026-12-05, 0 rejected). dashboard.html (cockpit layout: tires left, cluster middle, vehicle right; rem-based autoscale) checked in a browser against simulate.py car and semi at 1800/1280/1000/375 px (2026-12-06), no console errors. Linux one-file build tested (dashboard, simulator, MCP handshake) 2026-12-06; app window (system WebKitGTK) tested from source and from the build 2026-12-06 (19 MB). Windows build and its pywebview window not yet run.
+Decoder matches the game's official sample packets and decoded a real game stream (2026-12-05, 0 rejected). dashboard.html (cockpit layout: tires left, cluster middle, vehicle right; rem-based autoscale) checked in a browser against simulate.py car and semi at 1800/1280/1000/375 px (2026-12-06), no console errors. Linux one-file build tested (dashboard, simulator, MCP handshake) 2026-12-06; app window (system WebKitGTK) tested from source and from the build 2026-12-06 (19 MB). Windows 11 from source tested 2026-12-08 (venv, Python 3.15, pywebview 6.2): tests pass, app window (WebView2), dashboard pages, simulator data, overlay open/lock (see-through + click-through)/unlock/reset/close. The overlay was solid grey until see_through() switched off the Windows 11 system backdrop (DWMWA_SYSTEMBACKDROP_TYPE = none). Windows one-file build not yet run.
