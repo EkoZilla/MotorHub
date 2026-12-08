@@ -205,7 +205,9 @@ def cleanup():
 
 def hud_state():
     up = hud_open and (hud is not None if WIN else running(hud))
-    return {"open": up, "locked": up and hud_locked, "page": load_settings().get("overlay_page") or "", "reset": hud_reset}
+    conf = load_settings()
+    return {"open": up, "locked": up and hud_locked, "page": conf.get("overlay_page") or "", "items": conf.get("overlay_items"),
+            "reset": hud_reset}
 
 
 def hud_default(x, y, w, h):
@@ -229,11 +231,18 @@ def overlay(cmd, body=None):
         save_settings(overlay_page=page)
         return {"ok": True}
     if cmd == "reset":     # first place and size, the HUD shown
-        save_settings(overlay=None, overlay_page="")
+        save_settings(overlay=None, overlay_page="", overlay_items=None)
         hud_reset += 1
         if WIN and up:
             win_hud(hud_locked, keep=False)
         return {"ok": True, "message": "Overlay reset."}
+    if cmd == "items":     # where the HUD's pieces are: {piece: [x, y]} as parts of the window; None = all in one band
+        items = (body or {}).get("items")
+        ok = isinstance(items, dict) and len(items) <= 20 and all(
+            isinstance(k, str) and len(k) <= 20 and isinstance(v, list) and len(v) == 2
+            and all(isinstance(n, (int, float)) and 0 <= n <= 1 for n in v) for k, v in items.items())
+        save_settings(overlay_items=items if ok else None)
+        return {"ok": ok}
     if cmd == "lock":
         if not up:
             return {"ok": False, "message": "The overlay is not open."}

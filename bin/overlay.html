@@ -14,7 +14,16 @@ body{margin:0;height:100vh;display:flex;align-items:center;justify-content:cente
   background:linear-gradient(90deg,transparent,rgba(6,9,16,.62) 3rem,rgba(6,9,16,.72) 50%,rgba(6,9,16,.62) calc(100% - 3rem),transparent);
   border-top:1px solid;border-image:linear-gradient(90deg,transparent,rgba(255,255,255,.28) 20%,rgba(255,255,255,.28) 80%,transparent) 1;
   text-shadow:0 0 .3rem rgba(0,0,0,.6)}
-.grp{display:flex;align-items:center;gap:1.1rem}
+.grp:not([hidden]){display:contents}
+#hud{gap:1.4rem}
+/* moved pieces: each one where you put it (parts of the window), on its own soft plate; the band is gone */
+body.free{display:block}
+body.free #hud{position:absolute;inset:0;display:block;padding:0;background:none;border:0}
+body.free #hud .it{position:absolute;background:rgba(6,9,16,.62);box-shadow:0 0 .8rem .45rem rgba(6,9,16,.62);border-radius:.4rem}
+body.free #tires{padding:.25rem 1.35rem}   /* room for the tread numbers beside the tires */
+body.free #wait{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
+body.unlocked .it{cursor:move;touch-action:none}
+body.unlocked .it:hover{outline:1px dashed var(--cy);outline-offset:.2rem}
 /* tires: four rounded blocks laid out like the car, colour = temperature, number = tread left */
 #tires{display:grid;grid-template-columns:repeat(2,1.05rem);column-gap:1.2rem;row-gap:.35rem;position:relative}
 #tires::before{content:'';position:absolute;left:50%;top:15%;bottom:15%;width:.5rem;transform:translateX(-50%);border:1px solid var(--off);border-radius:.25rem}
@@ -65,23 +74,23 @@ body.dash #hud{display:none}body.dash #dash{display:block}
 </head>
 <body>
 <div id="bar"><label for="pick">Show</label><select id="pick" title="What the overlay shows: the HUD, or one of your dashboards"><option value="">HUD</option></select>
-<span id="how">Move and resize, then lock.</span><button id="lock">Lock</button><button id="reset" title="Put the overlay back to its first place and size, showing the HUD">Reset</button><button id="close">Close</button></div>
+<span id="how">Drag the pieces, move and resize the window, then lock.</span><button id="lock">Lock</button><button id="reset" title="Put the overlay back to its first place and size, showing the HUD">Reset</button><button id="close">Close</button></div>
 <div id="hud">
   <div id="wait">Waiting for the game&hellip;</div>
   <div class="grp" id="left" hidden>
-    <div id="tires" title="Tires: colour is temperature, number is tread left"></div>
-    <div class="arc" id="fuelg"><svg viewBox="0 0 40 24"><path class="bg" d="M4 22a16 16 0 0 1 32 0" pathLength="100"/><path class="val" d="M4 22a16 16 0 0 1 32 0" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><em id="fuel">-</em><small>FUEL L</small></div>
-    <div class="lamps"><span id="labs">ABS</span><span id="ltc">TC</span><span id="lhb" class="red">P</span><span id="llim">LIM</span></div>
+    <div class="it" id="tires" title="Tires: colour is temperature, number is tread left"></div>
+    <div class="arc it" id="fuelg"><svg viewBox="0 0 40 24"><path class="bg" d="M4 22a16 16 0 0 1 32 0" pathLength="100"/><path class="val" d="M4 22a16 16 0 0 1 32 0" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><em id="fuel">-</em><small>FUEL L</small></div>
+    <div class="lamps it" id="lampsL"><span id="labs">ABS</span><span id="ltc">TC</span><span id="lhb" class="red">P</span><span id="llim">LIM</span></div>
   </div>
-  <div id="mid" hidden>
+  <div class="grp" id="center" hidden><div class="it" id="mid">
     <div id="rev"><i></i></div>
     <div id="sg"><div id="spd">0</div><div id="sep"></div><div id="gear">N</div></div>
     <div id="units"><span>km/h</span><span id="rpm">0 rpm</span></div>
-  </div>
+  </div></div>
   <div class="grp" id="right" hidden>
-    <div id="laps"><span>LAP</span><b id="cur">-</b><span>LAST</span><b id="last">-</b><span>BEST</span><b id="best" class="best">-</b></div>
-    <div class="lamps"><span id="lhot" class="red">HOT</span><span id="lshift">SHIFT</span></div>
-    <div class="arc" id="boostg"><svg viewBox="0 0 40 24"><path class="bg" d="M4 22a16 16 0 0 1 32 0" pathLength="100"/><path class="val" d="M4 22a16 16 0 0 1 32 0" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><em id="boost">-</em><small>BOOST BAR</small></div>
+    <div class="it" id="laps"><span>LAP</span><b id="cur">-</b><span>LAST</span><b id="last">-</b><span>BEST</span><b id="best" class="best">-</b></div>
+    <div class="lamps it" id="lampsR"><span id="lhot" class="red">HOT</span><span id="lshift">SHIFT</span></div>
+    <div class="arc it" id="boostg"><svg viewBox="0 0 40 24"><path class="bg" d="M4 22a16 16 0 0 1 32 0" pathLength="100"/><path class="val" d="M4 22a16 16 0 0 1 32 0" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><em id="boost">-</em><small>BOOST BAR</small></div>
   </div>
 </div>
 <iframe id="dash" title="Dashboard" allowtransparency="true"></iframe>
@@ -94,7 +103,7 @@ const lamp = (id, on) => $(id).classList.toggle('on', !!on);
 
 function render(snap) {
   const live = snap && !snap.error;
-  $('wait').hidden = live; for (const id of ['left', 'mid', 'right']) $(id).hidden = !live;
+  $('wait').hidden = live; for (const id of ['left', 'center', 'right']) $(id).hidden = !live;
   if (!live) return;
   const f = snap.max_rpm ? snap.rpm / snap.max_rpm : 0, g = snap.gear;
   $('rev').firstElementChild.style.width = Math.min(100, f * 100) + '%';
@@ -139,9 +148,46 @@ async function pages() {   // the picker lists every dashboard, yours included
 const act = (cmd, extra) => fetch('/api/app', {method: 'POST', headers: {'Content-Type': 'application/json'},
   body: JSON.stringify({do: 'overlay', cmd, ...extra})}).then(mode);
 $('pick').onchange = () => act('page', {page: $('pick').value});
-async function mode() {   // locked or not, and what to show, from the app
+// unlocked: drag any piece to where you want it; kept as parts of the window's width and height, so it scales with the window
+const ITEMS = ['tires', 'fuelg', 'lampsL', 'mid', 'laps', 'lampsR', 'boostg'];
+let placed = null, applied = 'null', dragging = false;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function place(pos) {   // null: all pieces in one band (the first look); else {piece: [x, y]}
+  placed = pos;
+  document.body.classList.toggle('free', !!pos);
+  for (const id of ITEMS) {
+    const p = pos && pos[id], st = $(id).style;
+    st.left = p ? p[0] * 100 + '%' : ''; st.top = p ? p[1] * 100 + '%' : '';
+  }
+}
+function freeze() {   // the first drag: every piece starts where the band had it
+  const pos = {};
+  for (const id of ITEMS) { const r = $(id).getBoundingClientRect(); pos[id] = [r.left / innerWidth, r.top / innerHeight]; }
+  place(pos);
+}
+for (const id of ITEMS) $(id).addEventListener('pointerdown', e => {
+  if (!document.body.classList.contains('unlocked') || e.button) return;
+  e.preventDefault();
+  if (!placed || !placed[id]) freeze();
+  const el = $(id), sx = e.clientX, sy = e.clientY, [x0, y0] = placed[id], r = el.getBoundingClientRect();
+  dragging = true; el.setPointerCapture(e.pointerId);
+  const move = ev => {
+    placed[id] = [clamp(x0 + (ev.clientX - sx) / innerWidth, 0, Math.max(0, 1 - r.width / innerWidth)),
+                  clamp(y0 + (ev.clientY - sy) / innerHeight, 0, Math.max(0, 1 - r.height / innerHeight))];
+    place(placed);
+  };
+  const up = () => {
+    el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
+    dragging = false; applied = JSON.stringify(placed);
+    act('items', {items: placed});
+  };
+  el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+});
+async function mode() {   // locked or not, what to show and where the pieces are, from the app
   try {
     const o = (await (await fetch('/api/app')).json()).overlay || {};
+    const it = JSON.stringify(o.items || null);
+    if (!dragging && it !== applied) { applied = it; place(o.items || null); }
     if (!o.locked && !document.body.classList.contains('unlocked')) pages();   // just unlocked: dashboards may have changed
     document.body.classList.toggle('unlocked', !o.locked);
     show(o.page || '');
@@ -151,7 +197,7 @@ const modeLoop = () => mode().then(() => setTimeout(modeLoop, 1000));
 $('lock').onclick = () => act('lock');
 $('close').onclick = () => act('close');
 $('reset').onclick = () => {
-  if (confirm('Reset the overlay? It goes back to its first place and size along the bottom of the screen and shows the HUD again.')) act('reset');
+  if (confirm('Reset the overlay? It goes back to its first place and size along the bottom of the screen, shows the HUD again and puts its pieces back in one band.')) act('reset');
 };
 pages().then(() => { poll(); modeLoop(); });
 </script>
