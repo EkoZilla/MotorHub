@@ -353,7 +353,7 @@ html.strip .vb>i{box-shadow:none}
 html.strip .cv canvas{background:transparent;border:0}
 html.strip .shift{background:none;border:0;gap:.35rem}
 html.strip .led{width:2rem;height:.32rem;border-radius:2px;background:rgba(255,255,255,.1);box-shadow:none}
-html.strip .led.on{box-shadow:none}
+html.strip .led.on{background:var(--c);box-shadow:none}   /* lit: else the grey above wins over .led.on */
 html.strip .steer{height:.18rem;background:rgba(255,255,255,.1)}
 html.strip #steerknob{height:.5rem;box-shadow:none}
 html.strip .lamp{background:none;border:1.5px solid rgba(255,255,255,.1);border-radius:99px;color:rgba(225,232,245,.16)}
