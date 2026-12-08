@@ -373,6 +373,17 @@ def gtk_libs():
     return gtk, wk, gobj
 
 
+WINDOW = (1716, 900)       # first size of the app window, inside the frame; a size the user gives it is kept
+
+
+def window_size():
+    g = load_settings().get("window") or {}
+    try:
+        return max(640, int(g["w"])), max(400, int(g["h"]))
+    except (KeyError, TypeError, ValueError):
+        return WINDOW
+
+
 def gtk_window(url):
     """Linux: a GTK window with a WebKit view, through the system libraries. False if they are missing."""
     libs = gtk_libs()
@@ -381,11 +392,25 @@ def gtk_window(url):
     gtk, wk, gobj = libs
     win, view = ctypes.c_void_p(gtk.gtk_window_new(0)), ctypes.c_void_p(wk.webkit_web_view_new())
     gtk.gtk_window_set_title(win, b"MotorHub")
-    gtk.gtk_window_set_default_size(win, 1440, 900)
+    gtk.gtk_window_set_default_size(win, *window_size())
     gtk.gtk_container_add(win, view)
     wk.webkit_web_view_load_uri(view, url.encode())
     gobj.g_signal_connect_data(win, b"destroy", ctypes.cast(gtk.gtk_main_quit, ctypes.c_void_p), None, None, 0)
     gtk.gtk_widget_show_all(win)
+    seen = {"size": None, "saved": window_size()}
+
+    @TICK
+    def keep_size(_):   # a new size is saved once it holds still for a second; maximized doesn't count
+        w, h = ctypes.c_int(), ctypes.c_int()
+        gtk.gtk_window_get_size(win, ctypes.byref(w), ctypes.byref(h))
+        now = (w.value, h.value)
+        if now == seen["size"] and now != seen["saved"] and not gtk.gtk_window_is_maximized(win):
+            save_settings(window={"w": now[0], "h": now[1]})
+            seen["saved"] = now
+        seen["size"] = now
+        return 1
+
+    gobj.g_timeout_add(1000, keep_size, None)
     gtk.gtk_main()
     return True
 
@@ -482,7 +507,9 @@ def webview_window(url):
     """Windows: pywebview with Edge WebView2. False if it can't start."""
     try:
         import webview
-        webview.create_window("MotorHub", url, width=1440, height=900, background_color="#05070d")
+        w, h = window_size()
+        win = webview.create_window("MotorHub", url, width=w, height=h, background_color="#05070d")
+        win.events.resized += lambda *a: save_settings(window={"w": win.width, "h": win.height})   # kept for the next start
         webview.start()
         return True
     except Exception as e:
