@@ -209,9 +209,10 @@ def hud_state():
 
 
 def hud_default(x, y, w, h):
-    """First place of the HUD on a screen at x, y of w x h: a strip the screen's width, just above its bottom."""
+    """First place of the HUD on a screen at x, y of w x h: centered, just above its bottom, about as wide as the HUD."""
     hh = max(90, h // 9)
-    return {"x": x, "y": y + h - hh - h // 30, "w": w, "h": hh}
+    ww = min(w, hh * 9)
+    return {"x": x + (w - ww) // 2, "y": y + h - hh - h // 30, "w": ww, "h": hh}
 
 
 def overlay(cmd, body=None):

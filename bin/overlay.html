@@ -7,11 +7,11 @@
 /* the HUD over the game: a thin see-through strip, everything scales with the window height */
 :root{--txt:#f2f5fb;--dim:rgba(225,232,245,.55);--off:rgba(225,232,245,.22);--cy:#22d3ee;--ok:#2bd46a;--warn:#ffb020;--bad:#ff4545;--rpm:#facc15;
 --mono:'JetBrains Mono','Fira Code',ui-monospace,Consolas,monospace}
-html{font-size:min(calc(100vh / 7), calc(100vw / 60));background:transparent;color-scheme:dark}
-body{margin:0;height:100vh;background:transparent;color:var(--txt);font:1rem/1.1 system-ui,Segoe UI,Roboto,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
-/* the band: dark in the middle, fading out to both ends */
-#hud{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:2.2rem;
-  background:linear-gradient(90deg,transparent,rgba(6,9,16,.62) 14%,rgba(6,9,16,.72) 50%,rgba(6,9,16,.62) 86%,transparent);
+html{font-size:min(calc(100vh / 7), calc(100vw / 62));background:transparent;color-scheme:dark}
+body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:transparent;color:var(--txt);font:1rem/1.1 system-ui,Segoe UI,Roboto,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+/* the band: only as big as what it shows, dark in the middle, fading out to both ends; the rest of the window is clear */
+#hud{display:flex;align-items:center;justify-content:center;gap:2.2rem;padding:.3rem 3rem .35rem;
+  background:linear-gradient(90deg,transparent,rgba(6,9,16,.62) 3rem,rgba(6,9,16,.72) 50%,rgba(6,9,16,.62) calc(100% - 3rem),transparent);
   border-top:1px solid;border-image:linear-gradient(90deg,transparent,rgba(255,255,255,.28) 20%,rgba(255,255,255,.28) 80%,transparent) 1;
   text-shadow:0 0 .3rem rgba(0,0,0,.6)}
 .grp{display:flex;align-items:center;gap:1.1rem}
