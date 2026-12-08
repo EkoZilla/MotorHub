@@ -467,7 +467,7 @@ html.strip :focus-visible{outline-color:var(--txt)}
   <section class="card" data-panel="tires">
     <div class="chassis" id="car"></div>
     <div id="carnote"></div>
-    <div class="legend">Tire and chip colour: temperature, blue cool, yellow medium, red hot. % is tread left. Chip above: brake °C. Bar below: suspension travel, red at the end stop. Red outline: wheel in the air.</div>
+    <div class="legend">Tire and chip colour: temperature, blue cool, yellow medium, red hot; tires turn brown off-road. % is tread left. Chip above: brake °C. Bar below: suspension travel, red at the end stop. Red outline: wheel in the air.</div>
   </section>
   <section class="card" data-panel="gforce">
     <div class="cv"><canvas id="gcv"></canvas></div>
@@ -603,12 +603,20 @@ function flat(o, p = '', out = []) {
 }
 const clamp01 = f => Math.max(0, Math.min(1, f || 0));
 const setV = (id, frac) => $(id).style.height = clamp01(frac) * 100 + '%';
-// one heat ramp for every temperature (and track-map speed): blue cool, yellow medium, orange, red hot
-const RAMP = [[0, 61, 139, 255], [0.33, 61, 139, 255], [0.42, 250, 204, 21], [0.6, 250, 204, 21], [0.75, 255, 140, 26], [0.9, 255, 69, 69], [1, 255, 69, 69]];
-function heat(t, lo, hi, k = 1) {
-  const f = clamp01((t - lo) / (hi - lo)), j = RAMP.findIndex(r => r[0] >= f), b = RAMP[Math.max(1, j)], a = RAMP[Math.max(1, j) - 1];
-  const m = (f - a[0]) / (b[0] - a[0]);
-  return `rgb(${[1, 2, 3].map(i => Math.round((a[i] + (b[i] - a[i]) * m) * k)).join(',')})`;
+// one heat ramp for brake chips and track-map speed: blue cool, yellow medium, orange, red hot, blended smoothly
+const RAMP = [[0, 61, 139, 255], [0.45, 250, 204, 21], [0.72, 255, 140, 26], [1, 255, 69, 69]];
+const heat = (t, lo, hi) => `rgb(${rampRGB(clamp01((t - lo) / (hi - lo)), RAMP).map(Math.round).join(',')})`;
+// tires: the old deep blue when cool, yellow medium, red hot, blended smoothly (40 to 130 °C); off-road (grass, dirt,
+// sand, mud) mostly brown, still tinted by the heat. Same in dashboard.html and overlay.html
+const TIRE = [[0, 26, 58, 107], [0.2, 40, 88, 160], [0.45, 200, 163, 17], [0.72, 204, 112, 21], [1, 204, 55, 55]];
+const OFFROAD = [1, 2, 10, 11], BROWN = [110, 72, 38];
+function rampRGB(f, R) {
+  const j = Math.max(1, R.findIndex(r => r[0] >= f)), a = R[j - 1], b = R[j], m = (f - a[0]) / (b[0] - a[0]);
+  return [1, 2, 3].map(i => a[i] + (b[i] - a[i]) * m);
+}
+function tireCol(c, surface) {
+  const h = rampRGB(Math.max(0, Math.min(1, (c - 40) / 90)), TIRE), off = OFFROAD.includes(surface);
+  return `rgb(${h.map((v, i) => Math.round(off ? v * .35 + BROWN[i] * .65 : v)).join(',')})`;
 }
 // tile: [label, value text, unit, bar fraction or null, bar colour]
 const tiles = rows => rows.map(([k, v, unit, f, col]) =>
@@ -708,7 +716,7 @@ function renderWheels(ws, trailers) {
   for (const n of names) {
     const w = ws[n], d = $('w_' + n); if (!d) continue;
     const tire = d.querySelector('.tire');
-    tire.style.backgroundColor = heat(w.tire_c, 40, 130, 0.8);
+    tire.style.backgroundColor = tireCol(w.tire_c, w.surface);
     tire.classList.toggle('air', !w.contact);
     d.querySelector('.wear').textContent = Math.round((1 - (w.tire_dmg || 0)) * 100) + '%';
     d.querySelector('.tt').textContent = w.tire_c.toFixed(0) + '°';
