@@ -285,6 +285,11 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
 .flow h2{break-after:avoid;margin-top:.9rem}.flow h2:first-child{margin-top:0}
 .flow .kv{display:block}.flow .kv span{display:inline-block;width:65%;vertical-align:top}.flow .kv span:nth-child(even){width:35%}
 .tend{font:700 1.1rem var(--mono);margin-bottom:.6rem;color:var(--txt)}
+/* ?view=<dashboard>: one dashboard alone and see-through, for the overlay over the game */
+html.view,body.view{background:transparent!important;overflow:hidden}
+body.view{display:block;min-height:0}
+body.view #top,body.view #side,body.view .pagebar,body.view .px,body.view .rs,body.view #empty{display:none!important}
+body.view main{padding:.3rem}
 @media(prefers-reduced-motion:reduce){.lamp.blink.on,.shift.flash .led{animation:none}#side,#collapse svg{transition:none}}
 </style>
 </head>
@@ -469,6 +474,8 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
 </div>
 
 <script>
+const VIEW = new URLSearchParams(location.search).get('view');   // the overlay shows this dashboard alone
+if (VIEW) { document.documentElement.classList.add('view'); document.body.classList.add('view'); }
 // errors in this page go to MotorHub/logs too (each distinct one once)
 const pageErrs = new Set();
 const reportErr = m => {
@@ -1003,7 +1010,7 @@ const NAV_ICON = {
   stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   grid: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
 };
-let pages = DEFAULT_PAGES(), cur = 'cockpit', editing = false;
+let pages = DEFAULT_PAGES(), cur = VIEW || 'cockpit', editing = false;
 const page = () => pages.find(p => p.id === cur) || pages[0];
 const panelEl = id => document.querySelector(`section[data-panel="${id}"]`);
 
@@ -1204,6 +1211,7 @@ function md(t) {
 }
 let dlgMode = null;   // 'new': a newer release is out; 'updated': this version was just installed
 function showRel(mode, rel) {
+  if (VIEW) return;
   const dlg = $('upddlg');
   if (!rel || dlg.open) return;
   dlgMode = mode;
@@ -1281,6 +1289,7 @@ $('setform').onsubmit = async e => {
 let saveT;
 const layoutDoc = () => JSON.stringify({version: 1, current: cur, pages});
 function save() {   // layouts.json sits next to the program, so it survives browser changes and moves with the app folder
+  if (VIEW) return;   // the overlay only shows a dashboard, it never changes them
   clearTimeout(saveT);
   saveT = setTimeout(() => { saveT = null; fetch('/api/layouts', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: layoutDoc()}).catch(() => {}); }, 400);
 }
@@ -1291,7 +1300,7 @@ fetch('/api/layouts').then(r => r.json()).then(d => {
     pages = d.pages.filter(p => p && Array.isArray(p.items))
       .map(p => ({...p, items: p.items.filter(i => PANELS[i.p])}));
     for (const def of DEFAULT_PAGES()) if (!pages.some(p => p.id === def.id)) pages.push(def);   // built-ins always exist
-    cur = pages.some(p => p.id === d.current) ? d.current : pages[0].id;
+    cur = [VIEW, d.current].find(id => pages.some(p => p.id === id)) || pages[0].id;
   }
 }).catch(() => {}).finally(render);
 

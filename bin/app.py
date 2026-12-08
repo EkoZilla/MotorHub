@@ -204,10 +204,10 @@ def cleanup():
 
 def hud_state():
     up = hud_open and (hud is not None if WIN else running(hud))
-    return {"open": up, "locked": up and hud_locked}
+    return {"open": up, "locked": up and hud_locked, "page": load_settings().get("overlay_page") or ""}
 
 
-def overlay(cmd):
+def overlay(cmd, body=None):
     """The HUD over the game. App menu: open it (movable) or unlock it; its own buttons: lock (clicks go through) or close."""
     global hud, hud_open, hud_locked
     up = hud_state()["open"]
@@ -216,6 +216,10 @@ def overlay(cmd):
         if WIN and hud:
             win_hud(None)
         return {"ok": True, "message": "Overlay closed."}
+    if cmd == "page":      # what it shows: "" the HUD, else a dashboard's id
+        page = str((body or {}).get("page") or "")[:80]
+        save_settings(overlay_page=page)
+        return {"ok": True}
     if cmd == "lock":
         if not up:
             return {"ok": False, "message": "The overlay is not open."}
@@ -300,7 +304,7 @@ def action(do, body=None):
         claude = subprocess.Popen(cmd, **io)
         return {"ok": True, "message": "Claude opened in a terminal window."}
     if do == "overlay":
-        return overlay((body or {}).get("cmd"))
+        return overlay((body or {}).get("cmd"), body)
     if do == "seen_updated":
         save_settings(version=S.VERSION)
         updated = None

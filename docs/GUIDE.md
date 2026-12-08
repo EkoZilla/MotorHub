@@ -43,7 +43,8 @@ App menu > **Overlay** opens a small see-through HUD (gear, speed, shift lights,
 
 1. Run the game **windowed or borderless**. Nothing can be drawn over exclusive fullscreen.
 2. Move and resize the HUD by its title bar and edges, then press **Lock** on it. Locked, it has no frame and your clicks go through to the game.
-3. To move it again, press **Overlay** in the App menu. **Close** on the HUD closes it. Its place and size are kept.
+3. **Show** on the unlocked HUD picks what it shows: the HUD, or any dashboard. For the game, make a small dashboard with only the panels you want and pick it here.
+4. To move it again, press **Overlay** in the App menu. **Close** on the HUD closes it. Its place and size are kept.
 
 On Linux the HUD runs as an X11 window (XWayland on a Wayland desktop), the same as the game under Proton, so it can stay above it.
 
