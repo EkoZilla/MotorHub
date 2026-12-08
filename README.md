@@ -65,7 +65,7 @@ No mod is needed. In Motor Town, open **Options > Gameplay** and set:
 |---|---|---|
 | Enable Telemetry Output | **On** | Turns the data stream on. |
 | Telemetry Output Format | **Motor Town v1** | Not the Forza option: MotorHub can't read that one. |
-| Telemetry Target Address | **127.0.0.1** | Means "this PC". Right when the game and MotorHub run on the same computer. |
+| Telemetry Target Address | **127.0.0.1** | Means "this PC". Right when the game and MotorHub run on the same computer. On another PC? See [Game on another PC](docs/GUIDE.md#game-on-another-pc). |
 | Telemetry Port | **33330** | The port MotorHub listens on. |
 
 Then **get in the driver's seat**. The game only sends data while you are driving a vehicle. Walking,
