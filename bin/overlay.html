@@ -19,7 +19,8 @@ body{margin:0;height:100vh;display:flex;align-items:center;justify-content:cente
 /* tires: four rounded blocks laid out like the car, colour = temperature, number = tread left */
 #tires{display:grid;grid-template-columns:repeat(2,1.05rem);column-gap:1.2rem;row-gap:.35rem;position:relative}
 #tires::before{content:'';position:absolute;left:50%;top:15%;bottom:15%;width:.5rem;transform:translateX(-50%);border:1px solid var(--off);border-radius:.25rem}
-#tires i{height:1.6rem;border-radius:.3rem;background:var(--off);position:relative}
+#tires i{height:1.6rem;border-radius:.3rem;background-color:var(--off);position:relative;box-shadow:inset 0 0 0 1px rgba(255,255,255,.15);
+  background-image:linear-gradient(180deg,rgba(255,255,255,.3),transparent 45%,rgba(0,0,0,.3))}   /* a soft sheen over the heat colour */
 #tires i b{position:absolute;top:50%;left:-1.15rem;transform:translateY(-50%);font:600 .42rem var(--mono);color:var(--dim);font-style:normal}
 #tires i:nth-child(even) b{left:auto;right:-1.15rem}
 /* arc gauges (fuel left, boost right) */
@@ -98,8 +99,8 @@ body.dash #hud{display:none}body.dash #dash{display:block}
 <script>
 const $ = id => document.getElementById(id);
 const lap = s => s == null || s <= 0 ? '-' : `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
-// tire colour: the same scale as the dashboard's tires (blue cold, grey normal, amber warm, red hot; 40 to 130 °C)
-const RAMP = [[0, 61, 139, 255], [0.4, 201, 211, 227], [0.7, 255, 176, 32], [1, 255, 69, 69]];
+// tire colour: the same scale as the dashboard's tires (blue cool, yellow medium, red hot; 40 to 130 °C)
+const RAMP = [[0, 61, 139, 255], [0.33, 61, 139, 255], [0.42, 250, 204, 21], [0.6, 250, 204, 21], [0.75, 255, 140, 26], [0.9, 255, 69, 69], [1, 255, 69, 69]];
 function tireCol(t) {
   const f = Math.max(0, Math.min(1, (t - 40) / 90)), j = Math.max(1, RAMP.findIndex(r => r[0] >= f)), a = RAMP[j - 1], b = RAMP[j];
   const m = (f - a[0]) / (b[0] - a[0]);
@@ -128,7 +129,7 @@ function render(snap) {
   const r = snap.race || {};
   $('cur').textContent = lap(r.lap_time_s); $('last').textContent = lap(r.last_lap_s); $('best').textContent = lap(r.best_lap_s);
   const w = Object.entries(snap.wheels || {}).slice(0, 4);   // a truck's first axles; the dashboards show all of them
-  $('tires').innerHTML = w.map(([k, t]) => `<i style="background:${tireCol(t.tire_c)}" title="${k} ${Math.round(t.tire_c)} °C">` +
+  $('tires').innerHTML = w.map(([k, t]) => `<i style="background-color:${tireCol(t.tire_c)}" title="${k} ${Math.round(t.tire_c)} °C">` +
     `<b>${Math.round(100 * (1 - (t.tire_dmg || 0)))}</b></i>`).join('');
 }
 async function poll() {

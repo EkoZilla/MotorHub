@@ -357,7 +357,8 @@ html.strip .steer{height:.18rem;background:rgba(255,255,255,.1)}
 html.strip #steerknob{height:.5rem;box-shadow:none}
 html.strip .lamp{background:none;border:1.5px solid rgba(255,255,255,.1);border-radius:99px;color:rgba(225,232,245,.16)}
 html.strip .lamp.on{background:color-mix(in srgb,var(--c) 14%,transparent)}
-html.strip .tire{border-radius:.7rem;background-image:none;box-shadow:none}
+html.strip .tire{border-radius:.7rem;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);
+  background-image:linear-gradient(180deg,rgba(255,255,255,.22),transparent 40%,transparent 65%,rgba(0,0,0,.35))}   /* a soft sheen over the heat colour */
 html.strip .chassis::before{border-color:rgba(255,255,255,.1)}
 html.strip .axle::before{background:rgba(255,255,255,.1)}
 html.strip th{color:var(--dim)}
@@ -466,7 +467,7 @@ html.strip :focus-visible{outline-color:var(--txt)}
   <section class="card" data-panel="tires">
     <div class="chassis" id="car"></div>
     <div id="carnote"></div>
-    <div class="legend">Tire and chip colour: temperature, blue cold, grey normal, amber warm, red hot. % is tread left. Chip above: brake °C. Bar below: suspension travel, red at the end stop. Red outline: wheel in the air.</div>
+    <div class="legend">Tire and chip colour: temperature, blue cool, yellow medium, red hot. % is tread left. Chip above: brake °C. Bar below: suspension travel, red at the end stop. Red outline: wheel in the air.</div>
   </section>
   <section class="card" data-panel="gforce">
     <div class="cv"><canvas id="gcv"></canvas></div>
@@ -602,8 +603,8 @@ function flat(o, p = '', out = []) {
 }
 const clamp01 = f => Math.max(0, Math.min(1, f || 0));
 const setV = (id, frac) => $(id).style.height = clamp01(frac) * 100 + '%';
-// one heat ramp for every temperature (and track-map speed): blue cold, grey-white normal, amber warm, red hot
-const RAMP = [[0, 61, 139, 255], [0.4, 201, 211, 227], [0.7, 255, 176, 32], [1, 255, 69, 69]];
+// one heat ramp for every temperature (and track-map speed): blue cool, yellow medium, orange, red hot
+const RAMP = [[0, 61, 139, 255], [0.33, 61, 139, 255], [0.42, 250, 204, 21], [0.6, 250, 204, 21], [0.75, 255, 140, 26], [0.9, 255, 69, 69], [1, 255, 69, 69]];
 function heat(t, lo, hi, k = 1) {
   const f = clamp01((t - lo) / (hi - lo)), j = RAMP.findIndex(r => r[0] >= f), b = RAMP[Math.max(1, j)], a = RAMP[Math.max(1, j) - 1];
   const m = (f - a[0]) / (b[0] - a[0]);
@@ -707,7 +708,7 @@ function renderWheels(ws, trailers) {
   for (const n of names) {
     const w = ws[n], d = $('w_' + n); if (!d) continue;
     const tire = d.querySelector('.tire');
-    tire.style.backgroundColor = heat(w.tire_c, 40, 130, 0.42);
+    tire.style.backgroundColor = heat(w.tire_c, 40, 130, 0.8);
     tire.classList.toggle('air', !w.contact);
     d.querySelector('.wear').textContent = Math.round((1 - (w.tire_dmg || 0)) * 100) + '%';
     d.querySelector('.tt').textContent = w.tire_c.toFixed(0) + '°';
