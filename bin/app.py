@@ -211,9 +211,9 @@ def hud_state():
 
 
 def hud_default(x, y, w, h):
-    """First place of the HUD on a screen at x, y of w x h: centered, just above its bottom, about as wide as the HUD."""
-    hh = max(90, h // 9)
-    ww = min(w, hh * 9)
+    """First place of the HUD on a screen at x, y of w x h: centered, just above its bottom; 1338 x 156 on a 1080p screen."""
+    hh = max(90, round(h * 156 / 1080))
+    ww = min(w, round(hh * 1338 / 156))
     return {"x": x + (w - ww) // 2, "y": y + h - hh - h // 30, "w": ww, "h": hh}
 
 

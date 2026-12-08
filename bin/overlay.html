@@ -16,11 +16,13 @@ body{margin:0;height:100vh;display:flex;align-items:center;justify-content:cente
   text-shadow:0 0 .3rem rgba(0,0,0,.6)}
 .grp:not([hidden]){display:contents}
 #hud{gap:1.4rem}
-/* moved pieces: each one where you put it (parts of the window), on its own soft plate; the band is gone */
+/* moved pieces: each one where you put it (parts of the window); one band stays behind all of them */
 body.free{display:block}
 body.free #hud{position:absolute;inset:0;display:block;padding:0;background:none;border:0}
-body.free #hud .it{position:absolute;background:rgba(6,9,16,.62);box-shadow:0 0 .8rem .45rem rgba(6,9,16,.62);border-radius:.4rem}
-body.free #tires{padding:.25rem 1.35rem}   /* room for the tread numbers beside the tires */
+body.free #hud .it{position:absolute}
+#band{display:none;position:absolute;pointer-events:none;background:linear-gradient(90deg,transparent,rgba(6,9,16,.62) 3rem,rgba(6,9,16,.72) 50%,rgba(6,9,16,.62) calc(100% - 3rem),transparent);
+  border-top:1px solid;border-image:linear-gradient(90deg,transparent,rgba(255,255,255,.28) 20%,rgba(255,255,255,.28) 80%,transparent) 1}
+body.free #band{display:block}
 body.free #wait{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
 body.unlocked .it{cursor:move;touch-action:none}
 body.unlocked .it:hover{outline:1px dashed var(--cy);outline-offset:.2rem}
@@ -76,6 +78,7 @@ body.dash #hud{display:none}body.dash #dash{display:block}
 <div id="bar"><label for="pick">Show</label><select id="pick" title="What the overlay shows: the HUD, or one of your dashboards"><option value="">HUD</option></select>
 <span id="how">Drag the pieces, move and resize the window, then lock.</span><button id="lock">Lock</button><button id="reset" title="Put the overlay back to its first place and size, showing the HUD">Reset</button><button id="close">Close</button></div>
 <div id="hud">
+  <div id="band"></div>
   <div id="wait">Waiting for the game&hellip;</div>
   <div class="grp" id="left" hidden>
     <div class="it" id="tires" title="Tires: colour is temperature, number is tread left"></div>
@@ -103,7 +106,10 @@ const lamp = (id, on) => $(id).classList.toggle('on', !!on);
 
 function render(snap) {
   const live = snap && !snap.error;
-  $('wait').hidden = live; for (const id of ['left', 'center', 'right']) $(id).hidden = !live;
+  if ($('wait').hidden !== !!live) {   // pieces shown or hidden: the band follows
+    $('wait').hidden = !!live; for (const id of ['left', 'center', 'right']) $(id).hidden = !live;
+    if (placed) place(placed);
+  }
   if (!live) return;
   const f = snap.max_rpm ? snap.rpm / snap.max_rpm : 0, g = snap.gear;
   $('rev').firstElementChild.style.width = Math.min(100, f * 100) + '%';
@@ -159,7 +165,18 @@ function place(pos) {   // null: all pieces in one band (the first look); else {
     const p = pos && pos[id], st = $(id).style;
     st.left = p ? p[0] * 100 + '%' : ''; st.top = p ? p[1] * 100 + '%' : '';
   }
+  if (!pos) return;
+  let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;   // the band spans every shown piece, with room to fade out
+  for (const id of ITEMS) {
+    const q = $(id).getBoundingClientRect();
+    if (!q.width) continue;
+    l = Math.min(l, q.left); t = Math.min(t, q.top); r = Math.max(r, q.right); b = Math.max(b, q.bottom);
+  }
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize), st = $('band').style;
+  if (l === Infinity) { st.width = '0'; return; }
+  st.left = l - 3 * rem + 'px'; st.top = t - .35 * rem + 'px'; st.width = r - l + 6 * rem + 'px'; st.height = b - t + .7 * rem + 'px';
 }
+addEventListener('resize', () => place(placed));
 function freeze() {   // the first drag: every piece starts where the band had it
   const pos = {};
   for (const id of ITEMS) { const r = $(id).getBoundingClientRect(); pos[id] = [r.left / innerWidth, r.top / innerHeight]; }
@@ -168,17 +185,25 @@ function freeze() {   // the first drag: every piece starts where the band had i
 for (const id of ITEMS) $(id).addEventListener('pointerdown', e => {
   if (!document.body.classList.contains('unlocked') || e.button) return;
   e.preventDefault();
-  if (!placed || !placed[id]) freeze();
-  const el = $(id), sx = e.clientX, sy = e.clientY, [x0, y0] = placed[id], r = el.getBoundingClientRect();
+  const el = $(id), sx = e.clientX, sy = e.clientY, r = el.getBoundingClientRect();
+  let x0, y0, moved = false;
   dragging = true; el.setPointerCapture(e.pointerId);
   const move = ev => {
+    if (!moved) {   // a click alone changes nothing: only a real drag (a few pixels) frees the pieces
+      if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 5) return;
+      moved = true;
+      if (!placed || !placed[id]) freeze();
+      [x0, y0] = placed[id];
+    }
     placed[id] = [clamp(x0 + (ev.clientX - sx) / innerWidth, 0, Math.max(0, 1 - r.width / innerWidth)),
                   clamp(y0 + (ev.clientY - sy) / innerHeight, 0, Math.max(0, 1 - r.height / innerHeight))];
     place(placed);
   };
   const up = () => {
     el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
-    dragging = false; applied = JSON.stringify(placed);
+    dragging = false;
+    if (!moved) return;
+    applied = JSON.stringify(placed);
     act('items', {items: placed});
   };
   el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
