@@ -323,7 +323,7 @@ def win_hud(locked):
     locked clicks go through. None: close it. Position and size are kept in settings.json."""
     global hud, hud_game
     import webview
-    u = ctypes.windll.user32
+    u = ctypes.WinDLL("user32")   # its own copy: types set on ctypes.windll.user32 would change pywebview's calls too
     u.GetForegroundWindow.restype = ctypes.c_void_p
     fg, pid = u.GetForegroundWindow(), ctypes.c_ulong()
     u.GetWindowThreadProcessId(ctypes.c_void_p(fg), ctypes.byref(pid))
@@ -372,7 +372,7 @@ def see_through(w, locked, g, game):
             return
         from System import Action
         from System.Drawing import Color
-        u, gdi = ctypes.windll.user32, ctypes.windll.gdi32
+        u, gdi = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")   # own copies: the types set below must not reach pywebview's calls
         u.GetWindowLongW.argtypes, u.SetWindowLongW.argtypes = (ctypes.c_void_p, ctypes.c_int), (ctypes.c_void_p, ctypes.c_int, ctypes.c_long)
         u.SetLayeredWindowAttributes.argtypes = (ctypes.c_void_p, ctypes.c_uint32, ctypes.c_ubyte, ctypes.c_uint32)
         gdi.CreateRectRgn.restype = ctypes.c_void_p
