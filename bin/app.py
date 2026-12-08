@@ -376,6 +376,8 @@ def see_through(w, locked):
         if locked:   # GWL_EXSTYLE |= WS_EX_LAYERED | WS_EX_TRANSPARENT; a layered window stays invisible until it gets an opacity
             u.SetWindowLongW(h, -20, u.GetWindowLongW(h, -20) | 0x80000 | 0x20)
             u.SetLayeredWindowAttributes(h, 0, 255, 2)   # LWA_ALPHA, fully opaque: the page's own alpha still shows
+        u.SetWindowPos.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint)
+        u.SetWindowPos(h, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x13)   # HWND_TOPMOST again (the changes above drop it); SWP_NOSIZE|NOMOVE|NOACTIVATE
         S.log(f"overlay window: see-through {'on' if r == 0 else f'failed {r & 0xFFFFFFFF:#x}'}, locked {locked}")
     except Exception as e:   # a window closed meanwhile, or no .NET: the HUD still works, just not see-through
         S.log(f"overlay window: see-through failed: {e!r}")
