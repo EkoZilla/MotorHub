@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MotorHub HUD</title>
+<style>
+/* the HUD over the game: a thin see-through strip, everything scales with the window height */
+:root{--txt:#f2f5fb;--dim:rgba(225,232,245,.55);--off:rgba(225,232,245,.22);--cy:#22d3ee;--ok:#2bd46a;--warn:#ffb020;--bad:#ff4545;--rpm:#facc15;
+--mono:'JetBrains Mono','Fira Code',ui-monospace,Consolas,monospace}
+html{font-size:min(calc(100vh / 7), calc(100vw / 62));background:transparent;color-scheme:dark}
+body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:transparent;color:var(--txt);font:1rem/1.1 system-ui,Segoe UI,Roboto,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+/* the band: only as big as what it shows, dark in the middle, fading out to both ends; the rest of the window is clear */
+#hud{display:flex;align-items:center;justify-content:center;gap:1.4rem;padding:.3rem 3rem .35rem;
+  background:linear-gradient(90deg,transparent,rgba(6,9,16,.62) 3rem,rgba(6,9,16,.72) 50%,rgba(6,9,16,.62) calc(100% - 3rem),transparent);
+  border-top:1px solid;border-image:linear-gradient(90deg,transparent,rgba(255,255,255,.28) 20%,rgba(255,255,255,.28) 80%,transparent) 1;
+  text-shadow:0 0 1px #000,0 0 1px #000,0 0 2px #000,0 0 .3rem rgba(0,0,0,.6)}   /* a thin black edge: readable over bright scenery */
+.it.off,#hud.wait .it,#hud.wait #none,#hud:not(.wait) #wait,#none[hidden]{display:none!important}   /* off in the Pieces list, or no game yet */
+#none{font:600 .5rem system-ui,sans-serif;color:var(--dim)}
+/* tires: four rounded blocks laid out like the car, colour = temperature, number = tread left */
+#tires{display:grid;grid-template-columns:repeat(2,1.05rem);column-gap:1.2rem;row-gap:.35rem;position:relative}
+#tires::before{content:'';position:absolute;left:50%;top:15%;bottom:15%;width:.5rem;transform:translateX(-50%);border:1px solid var(--off);border-radius:.25rem}
+#tires i{height:1.6rem;border-radius:.3rem;background-color:var(--off);position:relative;box-shadow:inset 0 0 0 1px rgba(255,255,255,.15);
+  background-image:linear-gradient(180deg,rgba(255,255,255,.3),transparent 45%,rgba(0,0,0,.14))}   /* a soft sheen over the heat colour */
+#tires i b{position:absolute;top:50%;left:-1.15rem;transform:translateY(-50%);font:600 .42rem var(--mono);color:var(--dim);font-style:normal}
+#tires i:nth-child(even) b{left:auto;right:-1.15rem}
+/* arc gauges (fuel left, boost right) */
+.arc{position:relative;width:3.2rem;text-align:center}
+.arc svg{width:3.2rem;height:2rem;overflow:visible}
+.arc path{fill:none;stroke-width:.32rem;stroke-linecap:round}
+.arc .bg{stroke:var(--off)}.arc .val{stroke:var(--txt);transition:stroke-dashoffset .2s}
+.arc .lo .val{stroke:var(--bad)}
+.arc small{display:block;font:600 .45rem var(--mono);color:var(--dim);margin-top:.05rem}
+.arc em{position:absolute;left:0;right:0;top:.9rem;font:700 .62rem var(--mono);font-style:normal}
+/* assist lamps: dim when off, lit when working */
+.lamps{display:grid;grid-template-columns:repeat(2,auto);gap:.3rem}
+.lamps span{min-width:1.35rem;padding:.12rem .25rem;border:1.5px solid var(--off);border-radius:1rem;font:700 .42rem var(--mono);text-align:center;color:var(--off)}
+.lamps span.on{color:#0a0d14;background:var(--warn);border-color:var(--warn)}
+.lamps span.on.red{background:var(--bad);border-color:var(--bad)}
+/* center: speed | gear, rev bar above */
+#mid{display:flex;flex-direction:column;align-items:center;gap:.25rem;padding:0 1rem;min-width:11rem}
+#rev{width:100%;height:.22rem;background:var(--off);border-radius:.1rem;overflow:hidden}
+#rev i{display:block;height:100%;width:0;background:var(--txt);transition:width .1s linear}
+#rev.hi i{background:var(--rpm)}#rev.shift i{background:var(--bad)}
+#sg{display:flex;align-items:center;gap:.8rem}
+#spd{font:300 2.5rem/1 system-ui,Segoe UI,sans-serif;font-variant-numeric:tabular-nums;min-width:4.2rem;text-align:right;letter-spacing:.02em}
+#sep{width:2px;height:2.4rem;background:var(--txt);opacity:.8}
+#gear{font:500 3rem/1 system-ui,Segoe UI,sans-serif;min-width:2rem}
+#gear.shift{color:var(--bad)}
+#units{display:flex;gap:2.4rem;font:600 .45rem var(--mono);color:var(--dim)}
+#laps{display:grid;grid-template-columns:auto auto;gap:.1rem .5rem;font:600 .5rem var(--mono);align-items:baseline}
+#laps span{color:var(--dim);font-size:.42rem}#laps .best{color:#c084fc}
+#wait{font:600 .6rem system-ui,sans-serif;color:var(--dim)}
+/* unlocked: a small bar to pick, lock, reset or close; locked: clicks go through to the game */
+/* the same Strip look as the dashboard: dark glass, faint white lines, round buttons, white for the main one */
+#bar{display:none;position:absolute;z-index:2;top:.15rem;left:2%;gap:.3rem;align-items:center;padding:.12rem .25rem .12rem .4rem;
+  font:600 .4rem system-ui,sans-serif;background:rgba(6,9,16,.82);border:1px solid rgba(255,255,255,.1);border-radius:99px}
+body.unlocked #bar{display:flex}
+body.unlocked{outline:1px solid rgba(255,255,255,.16);outline-offset:-1px}
+#bar span,#bar label{color:var(--dim)}
+#bar button,#bar select,#pieces summary{font:600 .4rem system-ui,sans-serif;padding:.08rem .45rem;border-radius:99px;border:1px solid rgba(255,255,255,.14);
+  background:none;color:rgba(225,232,245,.75);cursor:pointer}
+#bar button:hover,#bar select:hover,#pieces summary:hover{border-color:var(--txt);color:var(--txt)}
+#bar #lock{background:var(--txt);border-color:var(--txt);color:#06080d}
+#bar select option{background:#0b0f18;color:var(--txt)}
+#bar button:focus-visible,#bar select:focus-visible,#pieces summary:focus-visible{outline:2px solid var(--txt);outline-offset:1px}
+#pieces{position:relative}
+#pieces summary{list-style:none}
+#pieces summary::-webkit-details-marker{display:none}
+#pieces div{position:absolute;top:calc(100% + .2rem);left:0;display:grid;grid-template-columns:auto auto;gap:.12rem .6rem;padding:.25rem .4rem;white-space:nowrap;
+  background:rgba(6,9,16,.95);border:1px solid rgba(255,255,255,.1);border-radius:.3rem}
+#pieces label{display:flex;align-items:center;gap:.2rem;color:var(--txt);cursor:pointer}
+#pieces input{width:.45rem;height:.45rem;margin:0;accent-color:var(--txt)}
+/* a dashboard instead of the HUD */
+#dash{display:none;position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent}
+body.dash #hud{display:none}body.dash #dash{display:block}
+@media(prefers-reduced-motion:reduce){#rev i,.arc .val{transition:none}}
+</style>
+</head>
+<body>
+<div id="bar"><label for="pick">Show</label><select id="pick" title="What the overlay shows: the HUD, or one of your dashboards"><option value="">HUD</option></select>
+<details id="pieces"><summary title="Choose what the HUD shows">Pieces</summary><div></div></details>
+<span id="how">Move and resize the window, then lock. Ctrl+Shift+O locks and unlocks.</span><button id="lock">Lock</button><button id="reset" title="Put the overlay back to its first place and size, showing the HUD">Reset</button><button id="close">Close</button></div>
+<div id="hud" class="wait">
+  <div id="wait">Waiting for the game&hellip;</div>
+  <div id="none" hidden>Nothing picked: unlock the overlay and open Pieces.</div>
+    <div class="it" id="tires" title="Tires: colour is temperature, number is tread left"></div>
+    <div class="arc it" id="fuelg"><svg viewBox="0 0 40 24"><path class="bg" d="M4 22a16 16 0 0 1 32 0" pathLength="100"/><path class="val" d="M4 22a16 16 0 0 1 32 0" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><em id="fuel">-</em><small>FUEL L</small></div>
+    <div class="lamps it" id="lampsL"><span id="labs">ABS</span><span id="ltc">TC</span><span id="lhb" class="red">P</span><span id="llim">LIM</span></div>
+  <div class="it" id="mid">
+    <div id="rev"><i></i></div>
+    <div id="sg"><div id="spd">0</div><div id="sep"></div><div id="gear">N</div></div>
+    <div id="units"><span>km/h</span><span id="rpm">0 rpm</span></div>
+  </div>
+    <div class="it" id="laps"><span>LAP</span><b id="cur">-</b><span>LAST</span><b id="last">-</b><span>BEST</span><b id="best" class="best">-</b></div>
+    <div class="lamps it" id="lampsR"><span id="lhot" class="red">HOT</span><span id="lshift">SHIFT</span></div>
+    <div class="arc it" id="boostg"><svg viewBox="0 0 40 24"><path class="bg" d="M4 22a16 16 0 0 1 32 0" pathLength="100"/><path class="val" d="M4 22a16 16 0 0 1 32 0" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><em id="boost">-</em><small>BOOST BAR</small></div>
+</div>
+<iframe id="dash" title="Dashboard" allowtransparency="true"></iframe>
+<script src="/tires.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const lap = s => s == null || s <= 0 ? '-' : `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+const arc = (id, f) => $(id).querySelector('.val').style.strokeDashoffset = 100 - 100 * Math.max(0, Math.min(1, f || 0));
+const lamp = (id, on) => $(id).classList.toggle('on', !!on);
+
+function render(snap) {
+  const live = snap && !snap.error;
+  $('hud').classList.toggle('wait', !live);
+  if (!live) return;
+  const f = snap.max_rpm ? snap.rpm / snap.max_rpm : 0, g = snap.gear;
+  $('rev').firstElementChild.style.width = Math.min(100, f * 100) + '%';
+  $('rev').classList.toggle('hi', f > .8); $('rev').classList.toggle('shift', f > .95);
+  $('gear').textContent = g < 0 ? 'R' : g === 0 ? 'N' : g;
+  $('gear').classList.toggle('shift', f > .95);
+  $('spd').textContent = Math.round(snap.speed_kmh);
+  $('rpm').textContent = Math.round(snap.rpm) + ' rpm';
+  const a = snap.aids || {};
+  lamp('labs', a.abs); lamp('ltc', a.tc); lamp('lhb', a.handbrake); lamp('llim', a.limiter); lamp('lhot', a.overheat); lamp('lshift', f > .95);
+  const ff = snap.fuel_cap_l ? snap.fuel_l / snap.fuel_cap_l : 0;
+  arc('fuelg', ff); $('fuelg').classList.toggle('lo', snap.fuel_cap_l && ff < .12);
+  $('fuel').textContent = snap.fuel_l == null ? '-' : Math.round(snap.fuel_l);
+  arc('boostg', (snap.boost_bar || 0) / 2); $('boost').textContent = snap.boost_bar == null ? '-' : snap.boost_bar.toFixed(1);
+  const r = snap.race || {};
+  $('cur').textContent = lap(r.lap_time_s); $('last').textContent = lap(r.last_lap_s); $('best').textContent = lap(r.best_lap_s);
+  const w = Object.entries(snap.wheels || {}).slice(0, 4);   // a truck's first axles; the dashboards show all of them
+  $('tires').innerHTML = w.map(([k, t]) => `<i style="background-color:${tireCol(t.tire_c, t.surface)}" title="${k} ${Math.round(t.tire_c)} °C">` +
+    `<b>${Math.round(100 * (1 - (t.tire_dmg || 0)))}</b></i>`).join('');
+}
+async function poll() {
+  try { render((await (await fetch('/api/live')).json()).snap); } catch (e) { render(null); }
+  setTimeout(poll, 100);
+}
+let shown = null;
+function show(id) {   // '' = the HUD, else a dashboard (the dashboard page in its see-through view mode)
+  if (id === shown) return;
+  shown = id; $('pick').value = id;
+  document.body.classList.toggle('dash', !!id);
+  $('dash').src = id ? '/?view=' + encodeURIComponent(id) : 'about:blank';
+}
+async function pages() {   // the picker lists every dashboard, yours included
+  try {
+    const d = await (await fetch('/api/layouts')).json();
+    const list = (d.pages || []).length ? d.pages : [{id: 'cockpit', name: 'Cockpit'}, {id: 'tunes', name: 'Tunes'}, {id: 'stats', name: 'Stats'}];
+    const keep = $('pick').value;
+    $('pick').innerHTML = '<option value="">HUD</option>' + list.map(p => {
+      const o = document.createElement('option'); o.value = p.id; o.textContent = p.name; return o.outerHTML; }).join('');
+    $('pick').value = keep;
+  } catch (e) {}
+}
+const act = (cmd, extra) => fetch('/api/app', {method: 'POST', headers: {'Content-Type': 'application/json'},
+  body: JSON.stringify({do: 'overlay', cmd, ...extra})}).then(mode);
+$('pick').onchange = () => act('page', {page: $('pick').value});
+// the Pieces list: what the HUD shows; switched-off pieces are kept in the app's settings
+const ITEMS = [['tires', 'Tires'], ['fuelg', 'Fuel'], ['lampsL', 'ABS, TC, P, LIM'], ['mid', 'Speed and gear'],
+               ['laps', 'Lap times'], ['lampsR', 'Hot, shift'], ['boostg', 'Boost']];
+$('pieces').lastElementChild.innerHTML = ITEMS.map(([id, name]) => `<label><input type="checkbox" value="${id}" checked>${name}</label>`).join('');
+const boxes = [...$('pieces').querySelectorAll('input')];
+let hiddenNow = '[]', sending = Promise.resolve(), queued = 0;   // Pieces saves go one at a time, in click order
+function hidePieces(off) {
+  hiddenNow = JSON.stringify(off);
+  for (const b of boxes) { b.checked = !off.includes(b.value); $(b.value).classList.toggle('off', !b.checked); }
+  $('none').hidden = boxes.some(b => b.checked);
+}
+for (const b of boxes) b.onchange = () => {
+  const off = boxes.filter(x => !x.checked).map(x => x.value);
+  hidePieces(off); queued++;
+  sending = sending.then(() => act('hide', {hide: off})).catch(() => {}).then(() => queued--);
+};
+async function mode() {   // locked or not, what to show and which pieces, from the app
+  try {
+    const o = (await (await fetch('/api/app')).json()).overlay || {};
+    if (!queued && JSON.stringify(o.hide || []) !== hiddenNow) hidePieces(o.hide || []);   // not while a click is being saved
+    if (o.locked) $('pieces').open = false;
+    if (!o.locked && !document.body.classList.contains('unlocked')) pages();   // just unlocked: dashboards may have changed
+    document.body.classList.toggle('unlocked', !o.locked);
+    show(o.page || '');
+  } catch (e) {}
+}
+const modeLoop = () => mode().then(() => setTimeout(modeLoop, 1000));
+$('lock').onclick = () => act('lock');
+$('close').onclick = () => act('close');
+$('reset').onclick = () => {
+  if (confirm('Reset the overlay? It goes back to its first place and size along the bottom of the screen, shows the HUD again with all its pieces.')) act('reset');
+};
+pages().then(() => { poll(); modeLoop(); });
+</script>
+</body>
+</html>

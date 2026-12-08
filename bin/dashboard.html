@@ -109,9 +109,15 @@ body.settings .pagebar,body.settings #grid,body.settings #empty{display:none}
 .opt.off{opacity:.5;cursor:default}
 .setrow{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin-top:.8rem}
 #setmsg.ok{color:var(--ok)}#setmsg.bad{color:var(--bad)}
+.setnote.bad{background:rgba(255,69,69,.08);border-color:rgba(255,69,69,.45);margin:0 0 .8rem}
+.setnote ol{margin:.4rem 0 0;padding-left:1.3rem}.setnote li{margin:.3rem 0}
+.setnote code.cmd{display:block;margin-top:.2rem;user-select:all}
+#setlive{margin-top:.8rem;padding-left:1rem;border-left:3px solid var(--dim);color:var(--dim)}
+#setlive.ok{border-color:var(--ok);color:var(--ok)}#setlive.warn{border-color:var(--warn);color:var(--warn)}#setlive.bad{border-color:var(--bad);color:var(--bad)}
+#setmsg.warn{color:var(--warn)}
 .setnote{margin-top:1rem;padding:.7rem .9rem;border-radius:6px;background:rgba(61,139,255,.07);border:1px solid rgba(61,139,255,.3);color:#c3cfe6}
 .setnote code,.set code{font-family:var(--mono);color:var(--txt)}
-#setfiles{margin-top:1rem;border-left-color:var(--spd)}
+#setfiles,#setlook{margin-top:1rem;border-left-color:var(--spd)}
 #editbar{display:contents}
 #editbar[hidden]{display:none}
 .hint{flex-basis:100%;margin-top:.2rem;font-size:.85rem;color:var(--dim)}
@@ -181,6 +187,12 @@ body.edit .rs{display:block;position:absolute;right:0;bottom:0;width:1.8rem;heig
 .led.on{background:var(--c);box-shadow:0 0 .7rem var(--c)}
 .shift.flash .led{background:var(--spd);box-shadow:0 0 .9rem var(--spd);animation:flash .3s steps(1) infinite}
 @keyframes flash{50%{background:#131b2b;box-shadow:none}}
+/* rpm as a bar, like the overlay HUD (Gauges > RPM: Bar) */
+.revbar{display:none;height:.45rem;margin:.5rem 1rem;background:rgba(255,255,255,.08);border-radius:.2rem;overflow:hidden}
+.revbar i{display:block;height:100%;width:0;background:var(--txt);transition:width .1s linear}
+.revbar.hi i{background:var(--rpm)}.revbar.shift i{background:var(--bad)}
+[data-rpm=bar] .shift{display:none}[data-rpm=bar] .revbar{display:block}
+.popt{flex:none;font:.75rem system-ui,sans-serif;padding:.05rem .3rem}
 .steer{position:relative;height:.45rem;margin:1rem 2.5rem .9rem;background:#131b2b;border-radius:99px}
 .steer::after{content:'';position:absolute;left:50%;top:-.25rem;bottom:-.25rem;width:1px;background:var(--dim)}
 #steerknob{position:absolute;top:50%;left:50%;width:3.2rem;height:.75rem;border-radius:99px;background:#fff;transform:translate(-50%,-50%);box-shadow:0 0 .7rem rgba(255,255,255,.6);transition:left .1s}
@@ -236,6 +248,7 @@ body.edit .rs{display:block;position:absolute;right:0;bottom:0;width:1.8rem;heig
 .side.L{justify-content:flex-end}
 .side.C{min-width:2.4rem;justify-content:center}
 .tw{display:flex;flex-direction:column;align-items:center;gap:.25rem}
+.chip::before{content:'brake ';font-size:.6em;font-weight:600;opacity:.75}   /* not the tire's heat: that is the tire's colour */
 .chip{font:700 .8rem var(--mono);padding:.08rem .35rem;border-radius:.25rem;color:#03060c;min-width:3.4rem;text-align:center}
 .tire{width:3.7rem;height:6.2rem;border-radius:.9rem;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:.35rem 0;
   background-image:repeating-linear-gradient(90deg,transparent 0 .6rem,rgba(0,0,0,.3) .6rem .75rem),linear-gradient(90deg,rgba(0,0,0,.25),transparent 30%,transparent 70%,rgba(0,0,0,.25));
@@ -285,8 +298,83 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
 .flow h2{break-after:avoid;margin-top:.9rem}.flow h2:first-child{margin-top:0}
 .flow .kv{display:block}.flow .kv span{display:inline-block;width:65%;vertical-align:top}.flow .kv span:nth-child(even){width:35%}
 .tend{font:700 1.1rem var(--mono);margin-bottom:.6rem;color:var(--txt)}
+/* ?view=<dashboard>: one dashboard alone and see-through, for the overlay over the game */
+html.view,body.view{background:transparent!important;overflow:hidden}
+body.view{display:block;min-height:0}
+body.view #top,body.view #side,body.view .pagebar,body.view .px,body.view .rs,body.view #empty{display:none!important}
+body.view main{padding:.3rem}
+body.view main *{text-shadow:0 0 1px #000,0 0 1px #000,0 0 2px #000,0 0 .3rem rgba(0,0,0,.6)!important}   /* over the game: a thin black edge keeps text readable */
+/* Strip look (the default; Settings > Look switches to Classic): the overlay HUD's style for the whole dashboard.
+   No boxes, thin light numbers, white first, dark bands that fade out at the ends. Only html.strip rules, so Classic is untouched. */
+html.strip{--panel:transparent;--well:rgba(255,255,255,.035);--line:rgba(255,255,255,.08);--txt:#f2f5fb;--dim:rgba(225,232,245,.52);--quiet:rgba(225,232,245,.62);--clu:#f2f5fb;
+  --fade:linear-gradient(90deg,transparent,rgba(255,255,255,.16) 12%,rgba(255,255,255,.16) 88%,transparent)}
+html.strip body{background:radial-gradient(ellipse at 50% 120%,#14202f,transparent 60%),radial-gradient(ellipse at 15% -20%,#0f1a28,transparent 55%),#06080d;background-attachment:fixed}
+html.strip #top{background:linear-gradient(90deg,rgba(12,16,26,.92),rgba(12,16,26,.78));backdrop-filter:blur(8px);border-bottom:1px solid;border-image:var(--fade) 1}
+html.strip header h1{font:300 1.4rem system-ui,sans-serif;letter-spacing:.04em}
+html.strip header h1 b{color:var(--txt);font-weight:700}
+html.strip .pill{background:none;border:0;padding:.1rem .35rem;font-size:.8rem;color:var(--dim)}
+html.strip .pill.ok,html.strip .pill.bad,html.strip .pill.warn{box-shadow:none;border:0}
+html.strip .pill.ok::before,html.strip .pill.bad::before{content:'';display:inline-block;width:.45rem;height:.45rem;margin-right:.45rem;border-radius:50%;background:currentColor;box-shadow:0 0 .5rem currentColor;vertical-align:.05rem}
+html.strip .pill.upd{border:1px solid var(--warn);border-radius:99px}
+html.strip .rec{background:none;color:var(--txt);border:1px solid rgba(255,255,255,.18);border-radius:99px;padding:.15rem .9rem}
+html.strip .rec.on{background:var(--bad);border-color:var(--bad);color:#06080d}
+html.strip #side{background:linear-gradient(180deg,rgba(12,16,26,.88),rgba(12,16,26,.45));border-right:0}
+html.strip .navi{color:var(--quiet)}
+html.strip .navi svg{background:none;border:0;color:var(--dim)}
+html.strip .navi:hover{background:rgba(255,255,255,.04);color:var(--txt)}
+html.strip .navi:hover svg{color:var(--txt)}
+html.strip .navi.on{background:linear-gradient(90deg,rgba(255,255,255,.07),transparent);color:var(--txt)}
+html.strip .navi.on svg{color:var(--txt);box-shadow:none}
+html.strip .navi.on::before{width:2px;background:var(--txt);box-shadow:none}
+html.strip #newpage svg,html.strip #imppage svg{border:0}
+html.strip #newpage:hover,html.strip #newpage:hover svg,html.strip #imppage:hover,html.strip #imppage:hover svg{color:var(--txt)}
+html.strip #collapse{background:none;border-color:rgba(255,255,255,.16);color:var(--dim)}
+html.strip #collapse:hover{color:var(--txt);border-color:var(--txt);background:none}
+html.strip .pagebar h2,html.strip #settings h2{font:300 2.2rem/1.1 system-ui,sans-serif;letter-spacing:.01em}
+html.strip .tb{border-radius:99px}
+html.strip .tb.ghost{background:none;border-color:rgba(255,255,255,.14);color:var(--quiet)}
+html.strip .tb.ghost:hover{border-color:var(--txt);color:var(--txt)}
+:where(html.strip) button{background:var(--txt);color:#06080d}   /* as weak as the plain button rule, so tabs and other buttons keep their own look */
+html.strip .card{clip-path:none;background:transparent;border:0;border-top:1px solid;border-image:var(--fade) 1;border-radius:0}
+html.strip .card::before{display:none}
+html.strip .card h2{font:500 .95rem system-ui,sans-serif;color:var(--dim)}
+html.strip.view .card{background:linear-gradient(90deg,transparent,rgba(6,9,16,.7) 1.5rem,rgba(6,9,16,.7) calc(100% - 1.5rem),transparent)}
+html.strip .box,html.strip .tile,html.strip .wt,html.strip .lap{background:none;border:0;border-radius:0}
+html.strip .tile,html.strip .wt{border-bottom:1px solid var(--line)}
+html.strip .box .num{font:200 5rem/1 system-ui,sans-serif;letter-spacing:.01em}
+html.strip .box.mid .num{font-size:5.4rem}
+html.strip .tile .v{font:300 1.55rem/1.25 system-ui,sans-serif}
+html.strip .wt svg{color:var(--quiet)}
+html.strip .lap .v{font:300 2.1rem/1.15 system-ui,sans-serif}
+html.strip #lt_last{color:var(--txt)}html.strip #lt_best{color:#c084fc;text-shadow:none}
+html.strip .pv{font:300 2.4rem/1 system-ui,sans-serif}
+html.strip .vb{width:1rem;border-radius:2px;background:rgba(255,255,255,.08)}
+html.strip .vb>i{box-shadow:none}
+html.strip .cv canvas{background:transparent;border:0}
+html.strip .shift{background:none;border:0;gap:.35rem}
+html.strip .led{width:2rem;height:.32rem;border-radius:2px;background:rgba(255,255,255,.1);box-shadow:none}
+html.strip .led.on{box-shadow:none}
+html.strip .steer{height:.18rem;background:rgba(255,255,255,.1)}
+html.strip #steerknob{height:.5rem;box-shadow:none}
+html.strip .lamp{background:none;border:1.5px solid rgba(255,255,255,.1);border-radius:99px;color:rgba(225,232,245,.16)}
+html.strip .lamp.on{background:color-mix(in srgb,var(--c) 14%,transparent)}
+html.strip .tire{border-radius:.7rem;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);
+  background-image:linear-gradient(180deg,rgba(255,255,255,.22),transparent 40%,transparent 70%,rgba(0,0,0,.16))}   /* a soft sheen over the heat colour */
+html.strip .chassis::before{border-color:rgba(255,255,255,.1)}
+html.strip .axle::before{background:rgba(255,255,255,.1)}
+html.strip th{color:var(--dim)}
+html.strip tr:hover td{background:rgba(255,255,255,.03)}
+html.strip .set{background:linear-gradient(90deg,rgba(12,16,26,.75),rgba(12,16,26,.35));border:0;border-left:2px solid var(--txt);border-radius:0}
+html.strip #setfiles{border-left-color:var(--quiet)}
+html.strip .opt{background:none;border-color:var(--line)}
+html.strip .opt:has(input:checked){border-color:var(--txt);background:rgba(255,255,255,.05)}
+html.strip .opt input[type=radio]{accent-color:var(--txt)}
+html.strip .setnote:not(.bad){background:rgba(255,255,255,.04);border-color:var(--line)}
+html.strip .menu,html.strip #upddlg{background:#0b0f18;border-color:rgba(255,255,255,.12)}
+html.strip :focus-visible{outline-color:var(--txt)}
 @media(prefers-reduced-motion:reduce){.lamp.blink.on,.shift.flash .led{animation:none}#side,#collapse svg{transition:none}}
 </style>
+<script>if (localStorage.getItem('mh.theme') !== 'classic') document.documentElement.classList.add('strip');   // the Look, before anything is drawn</script>
 </head>
 <body>
 <header id="top">
@@ -298,6 +386,7 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
   <button id="recbtn" class="rec" title="Save the live telemetry to disk for later analysis">● Record</button>
   <span class="pill" id="recinfo" hidden></span>
   <button class="pill upd" id="updbtn" hidden></button>
+  <button class="pill upd" id="bindpill" title="Open Settings" hidden>Game data: saved address not used</button>
   <span class="pill" id="appmsg" hidden></span>
   <span class="dim" id="err"></span>
   <a class="tb ghost" id="guidebtn" href="https://github.com/EkoZilla/MotorHub/blob/main/docs/GUIDE.md" target="_blank" rel="noopener"
@@ -318,6 +407,7 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
     <div class="navhead">App</div>
     <button class="navi" data-do="simulate" title="Send 60 s of test data (not real game data)"><svg class="ico" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg><span>Send test data</span></button>
     <button class="navi" data-do="claude" title="Open Claude in a terminal, with the telemetry connected"><svg class="ico" viewBox="0 0 24 24"><path d="M5 5h14v10H10l-4 4v-4H5z"/></svg><span>Open Claude</span></button>
+    <button class="navi" data-do="overlay" title="Telemetry over the game: open the overlay, or unlock it to move it"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M7 15h5M7 11h3"/></svg><span>Overlay</span></button>
     <button class="navi" data-do="settings" id="setnav" title="Where MotorHub receives the game's data"><svg class="ico" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.5"/><circle cx="10" cy="17" r="2.5"/></svg><span>Settings</span></button>
     <button class="navi" data-do="quit" title="Close MotorHub (finishes a recording first)"><svg class="ico" viewBox="0 0 24 24"><path d="M12 4v8"/><path d="M7.5 6.8a7 7 0 1 0 9 0"/></svg><span>Quit</span></button>
   </div>
@@ -344,6 +434,7 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
     <p class="dim" id="setver"></p>
     <form class="set" id="setform">
       <h3>Receive game data on</h3>
+      <div class="setnote bad" id="setwarn" role="alert" hidden></div>
       <p>Where MotorHub listens for Motor Town's telemetry (UDP port <span id="setport">33330</span>). The change works right away and is kept for the next start.</p>
       <label class="opt"><input type="radio" name="bind" value="127.0.0.1"><b>This PC only (localhost)</b>
         <small>The game runs on this PC. Nothing from the network gets in.</small></label>
@@ -354,6 +445,13 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
         <br><input type="text" id="bindip" placeholder="192.168.1.20" maxlength="15" aria-label="Address of the game PC" spellcheck="false"></small></label>
       <div class="setrow"><button class="tb" id="setsave">Save</button><span id="setmsg" role="status"></span></div>
       <div class="setnote" id="sethint"></div>
+      <div id="setlive" role="status" aria-live="polite">Checking&hellip;</div>
+    </form>
+    <form class="set" id="setlook">
+      <h3>Look</h3>
+      <p>How the dashboard looks. Your panels and layouts stay the same.</p>
+      <label class="opt"><input type="radio" name="look" value="strip"><b>Strip</b><small>Clean and light, in the style of the overlay HUD (default).</small></label>
+      <label class="opt"><input type="radio" name="look" value="classic"><b>Classic</b><small>The original cockpit look with panels and glowing accents.</small></label>
     </form>
     <div class="set" id="setfiles">
       <h3>Your files</h3>
@@ -370,7 +468,7 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
   <section class="card" data-panel="tires">
     <div class="chassis" id="car"></div>
     <div id="carnote"></div>
-    <div class="legend">Tire and chip colour: temperature, blue cold, grey normal, amber warm, red hot. % is tread left. Chip above: brake °C. Bar below: suspension travel, red at the end stop. Red outline: wheel in the air.</div>
+    <div class="legend">Tire and chip colour: temperature, light blue cold, blue cool, yellow medium, orange warm, red hot; tires turn brown off-road. % is tread left. Chip above: brake °C. Bar below: suspension travel, red at the end stop. Red outline: wheel in the air.</div>
   </section>
   <section class="card" data-panel="gforce">
     <div class="cv"><canvas id="gcv"></canvas></div>
@@ -382,6 +480,7 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
   </section>
   <section class="card" data-panel="cluster">
     <div class="shift" id="shift"></div>
+    <div class="revbar" id="revbar"><i></i></div>
     <div class="steer"><i id="steerknob"></i></div>
     <div class="big3">
       <div class="box"><div class="lab">Gear</div><div class="num" id="gear">N</div><div class="sub"><span id="shiftHint"></span></div></div>
@@ -467,7 +566,10 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
   </section>
 </div>
 
+<script src="/tires.js"></script>
 <script>
+const VIEW = new URLSearchParams(location.search).get('view');   // the overlay shows this dashboard alone
+if (VIEW) { document.documentElement.classList.add('view'); document.body.classList.add('view'); }
 // errors in this page go to MotorHub/logs too (each distinct one once)
 const pageErrs = new Set();
 const reportErr = m => {
@@ -485,6 +587,10 @@ const SURF = ['default','grass','dirt','vehicle','metal','asphalt','wood','snow'
 const HIST_N = 600;               // 60 s at 10 Hz
 const hist = [];
 const GRID = '#1b2740', DIM = '#6f7f9c', CY = '#22d3ee', OR = '#fb923c';
+// chart ink: grid, labels, glow and the G-force trail follow the Look (Strip: faint white, no glow); data colours stay
+const ink = () => document.documentElement.classList.contains('strip')
+  ? {grid: 'rgba(255,255,255,.08)', dim: 'rgba(225,232,245,.5)', glow: 0, dot: '242,245,251'}
+  : {grid: GRID, dim: DIM, glow: 1, dot: '34,211,238'};
 const RED = '#ff4545', AMB = '#ffb020', GRN = '#2bd46a', BLU = '#3d8bff', WHT = '#e3ecff', YEL = '#facc15';
 const REM = () => parseFloat(getComputedStyle(document.documentElement).fontSize);
 let curRun = null, offline = true, maxFwd = 99, spdMax = 0, maxRun = null;
@@ -499,13 +605,7 @@ function flat(o, p = '', out = []) {
 }
 const clamp01 = f => Math.max(0, Math.min(1, f || 0));
 const setV = (id, frac) => $(id).style.height = clamp01(frac) * 100 + '%';
-// one heat ramp for every temperature (and track-map speed): blue cold, grey-white normal, amber warm, red hot
-const RAMP = [[0, 61, 139, 255], [0.4, 201, 211, 227], [0.7, 255, 176, 32], [1, 255, 69, 69]];
-function heat(t, lo, hi, k = 1) {
-  const f = clamp01((t - lo) / (hi - lo)), j = RAMP.findIndex(r => r[0] >= f), b = RAMP[Math.max(1, j)], a = RAMP[Math.max(1, j) - 1];
-  const m = (f - a[0]) / (b[0] - a[0]);
-  return `rgb(${[1, 2, 3].map(i => Math.round((a[i] + (b[i] - a[i]) * m) * k)).join(',')})`;
-}
+const heat = (t, lo, hi) => `rgb(${rampRGB(clamp01((t - lo) / (hi - lo)), TIRE).map(Math.round).join(',')})`;   // brake chips and track-map speed: the tire colours
 // tile: [label, value text, unit, bar fraction or null, bar colour]
 const tiles = rows => rows.map(([k, v, unit, f, col]) =>
   `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${esc(v)}<small>${esc(unit || '')}</small></div>` +
@@ -522,6 +622,8 @@ function renderShift(f) {
   const lit = Math.round(clamp01((f - 0.55) / 0.4) * HALF);
   leds.forEach((el, i) => el.classList.toggle('on', (i < HALF ? i : LEDS - 1 - i) < lit));
   $('shift').classList.toggle('flash', f >= 0.97);
+  $('revbar').firstElementChild.style.width = clamp01(f) * 100 + '%';
+  $('revbar').classList.toggle('hi', f > .8); $('revbar').classList.toggle('shift', f >= .97);
 }
 
 /* ---------- live (10 Hz) ---------- */
@@ -602,12 +704,12 @@ function renderWheels(ws, trailers) {
   for (const n of names) {
     const w = ws[n], d = $('w_' + n); if (!d) continue;
     const tire = d.querySelector('.tire');
-    tire.style.backgroundColor = heat(w.tire_c, 40, 130, 0.42);
+    tire.style.backgroundColor = tireCol(w.tire_c, w.surface);
     tire.classList.toggle('air', !w.contact);
     d.querySelector('.wear').textContent = Math.round((1 - (w.tire_dmg || 0)) * 100) + '%';
     d.querySelector('.tt').textContent = w.tire_c.toFixed(0) + '°';
     const chip = d.querySelector('.chip'), bc = heat(w.brake_c, 50, 500);
-    chip.textContent = Math.round(w.brake_c) + '°';
+    chip.textContent = Math.round(w.brake_c) + '°'; chip.title = 'Brake temperature (the tire\'s own is on the tire)';
     chip.style.background = bc;
     chip.style.boxShadow = w.brake_c > 450 ? `0 0 .6rem ${bc}` : '';
     const i = d.querySelector('.susp i'); i.style.width = w.susp * 100 + '%';
@@ -710,13 +812,13 @@ function setup(cv) {
 }
 function lineChart(cv, series, ymin, ymax, n = HIST_N, yfmt = v => v) {
   const [c, w, h] = setup(cv), L = REM() * 3, T = 6, B = 6;
-  c.fillStyle = DIM; c.strokeStyle = GRID; c.lineWidth = 1;
+  const k = ink(); c.fillStyle = k.dim; c.strokeStyle = k.grid; c.lineWidth = 1;
   for (let k = 0; k <= 4; k++) {
     const y = T + (h - T - B) * k / 4; c.beginPath(); c.moveTo(L, y); c.lineTo(w, y); c.stroke();
     c.fillText(yfmt(ymax - (ymax - ymin) * k / 4), 4, y + 4);
   }
   for (const s of series) {
-    c.strokeStyle = s.color; c.lineWidth = 2; c.shadowColor = s.color; c.shadowBlur = 6; c.setLineDash(s.dash || []); c.beginPath();
+    c.strokeStyle = s.color; c.lineWidth = 2; c.shadowColor = s.color; c.shadowBlur = 6 * k.glow; c.setLineDash(s.dash || []); c.beginPath();
     s.data.forEach((v, i) => {
       const x = L + (w - L) * (i + n - s.data.length) / (n - 1);
       const y = T + (h - T - B) * (1 - (Math.max(ymin, Math.min(ymax, v)) - ymin) / (ymax - ymin || 1));
@@ -743,15 +845,15 @@ function drawG() {
   if (!$('gcv').offsetWidth) return;
   const [c, w, h] = setup($('gcv')), cx = w / 2, cy = h / 2, R = Math.max(4, Math.min(w, h) / 2 - 8);
   const gmax = Math.max(1.5, ...hist.slice(-40).map(p => Math.hypot(p.lat, p.lon)));
-  c.strokeStyle = GRID; c.lineWidth = 1;
+  const ik = ink(); c.strokeStyle = ik.grid; c.lineWidth = 1;
   for (let k = 1; k <= 3; k++) { c.beginPath(); c.arc(cx, cy, R * k / 3, 0, 7); c.stroke(); }
   c.beginPath(); c.moveTo(cx - R, cy); c.lineTo(cx + R, cy); c.moveTo(cx, cy - R); c.lineTo(cx, cy + R); c.stroke();
-  c.fillStyle = DIM; c.fillText(gmax.toFixed(1) + ' g', cx + R - REM() * 2.5, cy - 4);
+  c.fillStyle = ik.dim; c.fillText(gmax.toFixed(1) + ' g', cx + R - REM() * 2.5, cy - 4);
   const tail = hist.slice(-40);        // 4 s
   tail.forEach((p, i) => {
     const last = i === tail.length - 1;
-    c.fillStyle = last ? '#fff' : `rgba(34,211,238,${0.1 + 0.9 * i / tail.length})`;
-    c.shadowColor = CY; c.shadowBlur = last ? 14 : 0;
+    c.fillStyle = last ? '#fff' : `rgba(${ik.dot},${0.1 + 0.9 * i / tail.length})`;
+    c.shadowColor = CY; c.shadowBlur = last ? 14 * ik.glow : 0;
     c.beginPath(); c.arc(cx + p.lat / gmax * R, cy - p.lon / gmax * R, last ? 6 : 2.5, 0, 7); c.fill();
   });
   c.shadowBlur = 0;
@@ -813,14 +915,14 @@ function drawPower() {
   const x0 = curve[0][0], x1 = curve[curve.length - 1][0] || 1;
   const kmax = Math.max(...curve.map(p => p[1])) * 1.1 || 1, nmax = Math.max(...curve.map(p => p[2])) * 1.1 || 1;
   const X = r => L + (w - L - 8) * (r - x0) / (x1 - x0 || 1);
-  c.fillStyle = DIM; c.textAlign = 'center';
+  const k = ink(); c.fillStyle = k.dim; c.textAlign = 'center';
   const step = Math.max(500, Math.ceil((x1 - x0) / 6 / 500) * 500);
   for (let r = Math.ceil(x0 / step) * step; r <= x1; r += step) c.fillText(r, X(r), h - 3);
   c.textAlign = 'left';
-  const draw = (idx, mx, col) => { c.strokeStyle = col; c.lineWidth = 2; c.shadowColor = col; c.shadowBlur = 8; c.beginPath();
+  const draw = (idx, mx, col) => { c.strokeStyle = col; c.lineWidth = 2; c.shadowColor = col; c.shadowBlur = 8 * k.glow; c.beginPath();
     curve.forEach((p, i) => { const x = X(p[0]), y = T + (h - T - B) * (1 - p[idx] / mx); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke(); c.shadowBlur = 0; };
   draw(1, kmax, OR); draw(2, nmax, CY);
-  c.fillStyle = DIM; c.fillText(Math.round(kmax) + ' kW / ' + Math.round(nmax) + ' N·m at the top (separate scales)', L + 4, T + REM());
+  c.fillStyle = k.dim; c.fillText(Math.round(kmax) + ' kW / ' + Math.round(nmax) + ' N·m at the top (separate scales)', L + 4, T + REM());
 }
 
 /* ---------- runs, compare, laps ---------- */
@@ -967,7 +1069,7 @@ function drawMap() {
     const [ax, ay] = P(trail[i - 1]), [bx, by] = P(trail[i]);
     c.strokeStyle = heat(trail[i][2], 0, vmax); c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke();
   }
-  const [cx, cy] = P(trail[trail.length - 1]); c.fillStyle = '#fff'; c.shadowColor = CY; c.shadowBlur = 14; c.beginPath(); c.arc(cx, cy, 5, 0, 7); c.fill(); c.shadowBlur = 0;
+  const [cx, cy] = P(trail[trail.length - 1]); c.fillStyle = '#fff'; c.shadowColor = CY; c.shadowBlur = 14 * ink().glow; c.beginPath(); c.arc(cx, cy, 5, 0, 7); c.fill(); c.shadowBlur = 0;
   $('maptxt').textContent = `${((x1 - x0) / 100).toFixed(0)} × ${((y1 - y0) / 100).toFixed(0)} m, colour = speed (blue slow, red ${vmax.toFixed(0)} km/h)`;
 }
 $('mapclr').onclick = () => { trail.length = 0; drawMap(); };
@@ -1002,7 +1104,7 @@ const NAV_ICON = {
   stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   grid: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
 };
-let pages = DEFAULT_PAGES(), cur = 'cockpit', editing = false;
+let pages = DEFAULT_PAGES(), cur = VIEW || 'cockpit', editing = false;
 const page = () => pages.find(p => p.id === cur) || pages[0];
 const panelEl = id => document.querySelector(`section[data-panel="${id}"]`);
 
@@ -1015,9 +1117,28 @@ for (const sec of document.querySelectorAll('#stash > section[data-panel]')) {
   sec.appendChild(pc);
   sec.insertAdjacentHTML('beforeend', '<i class="rs" title="Drag to resize"></i>');
   sec.querySelector('.px').onclick = () => { page().items = page().items.filter(i => i.p !== id); settle(page().items); render(); save(); };
-  sec.querySelector('.phead').addEventListener('pointerdown', e => { if (editing && !e.target.closest('.px')) drag(e, id, 'move'); });
+  sec.querySelector('.phead').addEventListener('pointerdown', e => { if (editing && !e.target.closest('.px,.popt')) drag(e, id, 'move'); });
   sec.querySelector('.rs').addEventListener('pointerdown', e => { if (editing) drag(e, id, 'size'); });
 }
+
+// Look (Strip or Classic) and the Gauges rpm (lights or bar): saved with the layouts in layouts.json, so the app's window
+// and any browser match; this browser keeps a copy only so the page is drawn in the right look before layouts.json arrives
+const prefs = {look: document.documentElement.classList.contains('strip') ? 'strip' : 'classic',
+               rpm: localStorage.getItem('mh.rpm') === 'bar' ? 'bar' : 'lights'};
+const rpmSel = document.createElement('select');
+rpmSel.className = 'popt'; rpmSel.title = 'How the rpm is shown'; rpmSel.setAttribute('aria-label', 'How the rpm is shown');
+rpmSel.innerHTML = '<option value="lights">RPM: lights</option><option value="bar">RPM: bar</option>';
+panelEl('cluster').querySelector('.phead').insertBefore(rpmSel, panelEl('cluster').querySelector('.phead .sz'));
+function applyPrefs() {
+  document.documentElement.classList.toggle('strip', prefs.look === 'strip');
+  localStorage.setItem('mh.theme', prefs.look); localStorage.setItem('mh.rpm', prefs.rpm);
+  $('setlook').look.value = prefs.look;
+  panelEl('cluster').dataset.rpm = rpmSel.value = prefs.rpm;
+  requestAnimationFrame(() => { drawCharts(); drawMap(); drawPower(); });
+}
+rpmSel.onchange = () => { prefs.rpm = rpmSel.value; applyPrefs(); save(); };
+$('setlook').onchange = () => { prefs.look = $('setlook').look.value; applyPrefs(); save(); };   // applies at once
+applyPrefs();
 
 const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 // pack panels upward (no holes); `fixed` keeps its spot while being dragged and the rest flows around it
@@ -1177,6 +1298,7 @@ const appInfo = () => fetch('/api/app').then(r => r.json()).then(d => {
   $('ver').textContent = ver;
   $('setver').textContent = d.version === 'dev' ? "You're running MotorHub from source (dev): no update check." :
     `You're running MotorHub ${ver}.` + (d.update ? ` ${d.update.version} is out.` : '');
+  $('bindpill').hidden = !d.settings?.warning;
   if (d.updated && d.checked) showRel('updated', d.updated);   // first start after an update: what came with it, once
   if (d.update) {
     const u = $('updbtn'); u.hidden = false; u.textContent = `MotorHub ${d.update.version} is out (you have ${d.version})`;
@@ -1203,6 +1325,7 @@ function md(t) {
 }
 let dlgMode = null;   // 'new': a newer release is out; 'updated': this version was just installed
 function showRel(mode, rel) {
+  if (VIEW) return;
   const dlg = $('upddlg');
   if (!rel || dlg.open) return;
   dlgMode = mode;
@@ -1243,11 +1366,32 @@ function flash(msg) {   // short message in the header: App menu, export, import
 }
 
 // Settings page: where the game's data is received (POST /api/app do=listen)
+let liveT;
 function showSettings(on) {
   if (on && editing) $('editbtn').click();
   document.body.classList.toggle('settings', on); $('settings').hidden = !on; $('setnav').classList.toggle('on', on);
   for (const b of $('pages').querySelectorAll('.navi')) b.classList.toggle('on', !on && b.dataset.id === cur);
-  if (on) { closeMenu(); $('setmsg').textContent = ''; fetch('/api/app').then(r => r.json()).then(d => fillSettings(d.settings)).catch(() => {}); }
+  clearInterval(liveT);
+  if (!on) return;
+  closeMenu();
+  if ($('setmsg').className !== 'bad') $('setmsg').textContent = '';   // an error stays until something is changed
+  fetch('/api/app').then(r => r.json()).then(d => fillSettings(d.settings)).catch(() => {});
+  liveT = setInterval(() => fetch('/api/app').then(r => r.json()).then(d => d.settings && liveStatus(d.settings))
+    .catch(() => liveStatus(null)), 1000);
+}
+$('bindpill').onclick = () => showSettings(true);
+// one line on what is arriving right now, so a setup can be checked without leaving Settings
+function liveStatus(st) {
+  const el = $('setlive'), x = st && st.rx, say = (cls, html) => { el.className = cls; el.innerHTML = html; };
+  if (!x) return say('bad', 'MotorHub is not answering.');
+  const fresh = x.age != null && x.age < 2, local = st.bind.startsWith('127.');
+  if (fresh) return say('ok', `Receiving from <code>${esc(x.from || '?')}</code>: ${x.ok} packets so far.`);
+  if (x.ignored) return say('warn', `Data arrives from <code>${esc(x.ignored_from)}</code>, but only <code>${esc(st.only)}</code> is let in. ` +
+    `Type <code>${esc(x.ignored_from)}</code> above if that's the game PC, or pick Any network.`);
+  if (x.bad && !x.ok) return say('bad', `Packets arrive but can't be read: ${esc(x.error || 'unknown format')}. Is the game up to date?`);
+  if (x.ok) return say('', `Nothing for ${Math.round(x.age)} s. The last data came from <code>${esc(x.from || '?')}</code>. Is the game running, and not paused in a menu?`);
+  say('', 'Nothing received yet. Drive in the game: data shows here within a second. ' +
+    (local ? 'Still nothing? Check the address and port in the game.' : 'Still nothing? Check the address and port in the game, then the firewall.'));
 }
 function fillSettings(st) {
   if (!st) return;
@@ -1257,14 +1401,28 @@ function fillSettings(st) {
   for (const o of f.querySelectorAll('.opt')) o.classList.toggle('off', st.env);
   const port = `<code>${st.port}</code>`, addr = st.lan_ip;
   $('setfolder').textContent = st.folder;
+  $('setwarn').hidden = !st.warning; $('setwarn').textContent = st.warning || '';
+  const fw = st.os === 'windows' ? `Windows asks the first time data comes in: allow MotorHub on <b>Private networks</b>. Missed it? ` +
+      `Windows Security &gt; Firewall &gt; Allow an app through the firewall, then tick MotorHub.` :
+    `On Linux, if a firewall runs, open the port. Fedora and others with firewalld:` +
+      `<code class="cmd">sudo firewall-cmd --permanent --add-port=${st.port}/udp &amp;&amp; sudo firewall-cmd --reload</code>` +
+      `Ubuntu and others with ufw: <code class="cmd">sudo ufw allow ${st.port}/udp</code>`;
   $('sethint').innerHTML = st.env ? `MotorHub was started with <code>MT_BIND=${esc(st.bind)}</code>, which decides this setting.` :
-    mode === '127.0.0.1' ? `In the game: Telemetry Target Address <code>127.0.0.1</code>, Telemetry Port ${port}.` :
-    `In the game on the other PC: Telemetry Target Address <code>${esc(addr || 'this PC\'s address')}</code>, Telemetry Port ${port}. ` +
-    `This PC's firewall must let UDP port ${st.port} in (Windows asks the first time).`;
+    mode === '127.0.0.1' ? `<b>Setup</b><ol><li>In the game's telemetry settings: Telemetry Target Address <code>127.0.0.1</code>, Telemetry Port ${port}.</li>` +
+      `<li>Drive. The line below turns green when data comes in.</li></ol>` :
+    !addr ? `This PC isn't connected to a network right now, so another PC can't reach it. Connect it, then come back here.` :
+    `<b>Setup</b><ol><li>In the game's telemetry settings on the other PC: Telemetry Target Address <code>${esc(addr)}</code> ` +
+      `<button type="button" class="tb ghost" id="copyip">Copy</button>, Telemetry Port ${port}.</li>` +
+      (mode === 'custom' ? `<li>Above, type the address of the PC running the game (in its network settings) and press Save.</li>` : '') +
+      `<li>${fw}</li><li>Drive. The line below turns green when data comes in.</li></ol>`;
+  if ($('copyip')) $('copyip').onclick = () => Promise.resolve().then(() => navigator.clipboard.writeText(addr))   // no clipboard in this web view: the fallback text too
+    .then(() => { $('copyip').textContent = 'Copied'; }, () => { $('copyip').textContent = 'Select and copy it'; });
+  liveStatus(st);
 }
 for (const b of document.querySelectorAll('#setfiles button')) b.onclick = () =>
   post('/api/app', {do: 'folder', sub: b.dataset.sub}).then(flash).catch(() => flash({ok: false, message: 'MotorHub is not answering.'}));
 $('bindip').onfocus = $('bindip').oninput = () => { $('setform').bind.value = 'custom'; };
+$('setform').addEventListener('input', () => { $('setmsg').textContent = ''; $('setmsg').className = ''; });   // a new pick: the old message is out of date
 $('setform').onsubmit = async e => {
   e.preventDefault();
   const f = $('setform'), bind = f.bind.value === 'custom' ? $('bindip').value : f.bind.value, m = $('setmsg');
@@ -1272,13 +1430,14 @@ $('setform').onsubmit = async e => {
   try {
     r = await (await fetch('/api/app', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({do: 'listen', bind})})).json();
   } catch (err) { r = {ok: false, message: 'MotorHub is not answering.'}; }
-  m.textContent = r.message || r.error; m.className = r.ok ? 'ok' : 'bad';
-  if (r.settings) fillSettings(r.settings);
+  m.textContent = r.message || r.error; m.className = !r.ok ? 'bad' : r.warn ? 'warn' : 'ok';
+  if (r.settings) { fillSettings(r.settings); $('bindpill').hidden = !r.settings.warning; }
 };
 
 let saveT;
-const layoutDoc = () => JSON.stringify({version: 1, current: cur, pages});
+const layoutDoc = () => JSON.stringify({version: 1, current: cur, pages, look: prefs.look, rpm: prefs.rpm});
 function save() {   // layouts.json sits next to the program, so it survives browser changes and moves with the app folder
+  if (VIEW) return;   // the overlay only shows a dashboard, it never changes them
   clearTimeout(saveT);
   saveT = setTimeout(() => { saveT = null; fetch('/api/layouts', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: layoutDoc()}).catch(() => {}); }, 400);
 }
@@ -1289,8 +1448,11 @@ fetch('/api/layouts').then(r => r.json()).then(d => {
     pages = d.pages.filter(p => p && Array.isArray(p.items))
       .map(p => ({...p, items: p.items.filter(i => PANELS[i.p])}));
     for (const def of DEFAULT_PAGES()) if (!pages.some(p => p.id === def.id)) pages.push(def);   // built-ins always exist
-    cur = pages.some(p => p.id === d.current) ? d.current : pages[0].id;
+    cur = [VIEW, d.current].find(id => pages.some(p => p.id === id)) || pages[0].id;
   }
+  if (['strip', 'classic'].includes(d.look)) prefs.look = d.look;   // older layouts.json: this browser's choice stays
+  if (['lights', 'bar'].includes(d.rpm)) prefs.rpm = d.rpm;
+  applyPrefs();
 }).catch(() => {}).finally(render);
 
 window.addEventListener('resize', () => { drawCharts(); drawMap(); drawPower(); });

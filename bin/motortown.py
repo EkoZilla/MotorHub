@@ -26,6 +26,9 @@ def main():
     elif cmd == "":
         import app
         app.main()
+    elif cmd == "--overlay":    # the HUD window, started by the app (Linux)
+        import app
+        app.overlay_main()
     else:
         sys.exit(__doc__)
 

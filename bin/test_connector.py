@@ -206,10 +206,16 @@ def test_listen_setting():
     assert hit() and st.receiver.bind == "127.0.0.1"
     r = app.listen("203.0.113.7")                # the game PC: any network, only that sender
     assert r["ok"] and st.receiver.bind == "0.0.0.0" and app.load_settings() == {"bind": "0.0.0.0", "only": "203.0.113.7"}, r
-    assert not hit()                              # from 127.0.0.1: ignored
+    assert not hit()                              # from 127.0.0.1: ignored, and Settings' live status says by whom
+    rx = app.settings_info()["rx"]
+    assert rx["ignored"] >= 1 and rx["ignored_from"] == "127.0.0.1", rx
+    assert not app.listen("224.0.0.1")["ok"] and not app.listen("255.255.255.255")["ok"]   # not a PC's address
+    app.bind_warning = "saved address failed at start"
     r = app.listen("0.0.0.0")
     assert r["ok"] and r["settings"]["only"] is None and app.load_settings() == {"bind": "0.0.0.0", "only": None}, r
+    assert app.bind_warning is None and r["settings"]["rx"]["ignored"] == 0   # a new pick: old warning and count gone
     assert hit() and st.receiver.is_alive()       # same receiver thread, new socket
+    assert app.settings_info()["rx"]["from"] == "127.0.0.1"
     assert app.listen("localhost")["ok"] and app.load_settings()["bind"] == "127.0.0.1" and hit()
     print("listen setting ok")
 
@@ -254,6 +260,33 @@ def test_log():                                    # after test_layouts: MotorHu
     print("log file ok")
 
 
+def test_settings_saves():                         # after test_layouts: settings.json in its temp folder
+    import app
+    import recording
+    app.save_settings(bind="0.0.0.0", only="203.0.113.7")
+    errs = []
+
+    def drag(i):                                   # like dragging a window on Windows: each move saved from its own thread
+        for k in range(30):
+            try:
+                app.save_settings(overlay={"x": i, "y": k, "w": 1338, "h": 156})
+            except Exception as e:
+                errs.append(repr(e))
+    ts = [threading.Thread(target=drag, args=(i,)) for i in range(8)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    s = app.load_settings()
+    assert not errs and s["bind"] == "0.0.0.0" and s["only"] == "203.0.113.7" and s["overlay"]["w"] == 1338, (errs[:3], s)
+    assert not [f for f in os.listdir(recording.data_dir()) if f.endswith(".tmp")]
+    n = []
+    run = app.timer(lambda: 1 / 0, n.append)       # an error in a GLib timer: logged once, the timer keeps going
+    assert run(None) == 1 and run(None) == 1 and len(n) == 1 and "ZeroDivisionError" in n[0]
+    app.save_settings(bind="127.0.0.1", only=None, overlay=None)
+    print("settings saves ok")
+
+
 if __name__ == "__main__":
     test_roundtrip(); print("roundtrip ok")
     test_analysis()
@@ -265,4 +298,5 @@ if __name__ == "__main__":
     test_log()
     test_listen_setting()
     test_version()
+    test_settings_saves()
     test_update_check()

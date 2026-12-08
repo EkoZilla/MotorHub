@@ -624,6 +624,8 @@ class Receiver(threading.Thread):
         self.swap = threading.Lock()
         self.sock = self._open(bind)
         self.only = None                   # sender IPv4 to accept (Settings: one game PC); None = anyone who reaches the port
+        self.last_from = None              # for Settings' live status: who sent the last packet let in,
+        self.ignored, self.ignored_from = 0, None   # and packets dropped by `only` (count, last sender)
         self.forward = None
         if forward:
             h, p = forward.rsplit(":", 1)
@@ -671,7 +673,9 @@ class Receiver(threading.Thread):
                         break
                 continue
             if self.only and src[0] != self.only:
+                self.ignored, self.ignored_from = self.ignored + 1, src[0]
                 continue
+            self.last_from = src[0]
             if self.forward:
                 try:
                     sock.sendto(data, self.forward)
