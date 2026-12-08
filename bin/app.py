@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import traceback
 import urllib.request
 import webbrowser
@@ -46,6 +47,7 @@ URL = f"http://localhost:{os.environ.get('MT_DASH_PORT', '8765')}"
 HUD = "MotorHub HUD"       # the overlay window's title (Windows finds it by this)
 hud = None                 # the overlay: Linux its own process (--overlay), Windows a pywebview window
 hud_open = hud_locked = False
+hud_game = None            # Windows: the last window outside MotorHub that had the focus (the game); Lock gives it back
 hud_reset = 0              # counts Reset presses, so the Linux HUD process sees each one
 
 
@@ -319,19 +321,24 @@ def win_hud(locked):
     """Windows: replace the HUD window, frameless, see-through and on top either way (a framed window can't be
     see-through on Windows). Unlocked it is dragged to move and resized by its corner grip (the page's cmd size);
     locked clicks go through. None: close it. Position and size are kept in settings.json."""
-    global hud
+    global hud, hud_game
     import webview
+    u = ctypes.windll.user32
+    u.GetForegroundWindow.restype = ctypes.c_void_p
+    fg, pid = u.GetForegroundWindow(), ctypes.c_ulong()
+    u.GetWindowThreadProcessId(ctypes.c_void_p(fg), ctypes.byref(pid))
+    if fg and pid.value != os.getpid():   # the game, most likely: Lock gives it the focus back
+        hud_game = fg
     if hud:
         old, hud = hud, None
         win_save(old)
         old.destroy()
     if locked is None:
         return
-    u = ctypes.windll.user32
     g = load_settings().get("overlay") or hud_default(0, 0, u.GetSystemMetrics(0), u.GetSystemMetrics(1))   # main screen
     w = webview.create_window(HUD, URL + "/overlay", width=g["w"], height=g["h"], x=g["x"], y=g["y"],
                               on_top=True, frameless=True, transparent=True, easy_drag=not locked, background_color="#05070d")
-    threading.Thread(target=see_through, args=(w, locked), daemon=True).start()
+    threading.Thread(target=see_through, args=(w, locked, g, hud_game if locked else None), daemon=True).start()
     def closing():   # closed with its own X (Lock and Close save in win_hud); returns nothing: False would stop the close
         if hud is w:
             win_save(w)
@@ -353,12 +360,13 @@ class DWM_BLURBEHIND(ctypes.Structure):
     _fields_ = [("flags", ctypes.c_uint32), ("enable", ctypes.c_int), ("region", ctypes.c_void_p), ("on_max", ctypes.c_int)]
 
 
-def see_through(w, locked):
+def see_through(w, locked, g, game):
     """Windows: make the HUD window really see-through, and when locked let clicks go through it. pywebview's
     transparent only clears WebView2's own background; the form behind it paints solid grey (except, by luck, the
     first one). Blur-behind with an empty region (no blur) makes DWM use each pixel's alpha, and a black form is
     alpha 0 there. Waits for the page: the shown event can fire before a handler is added. By the window's own
-    handle: while Lock swaps windows, two share the title."""
+    handle: while Lock swaps windows, two share the title. Also puts back its size and always-on-top, which the
+    steps before lose, and keeps it above the game while it is open, even a game that is itself always on top."""
     try:
         if not w.events.loaded.wait(20):
             return
@@ -376,9 +384,15 @@ def see_through(w, locked):
         if locked:   # GWL_EXSTYLE |= WS_EX_LAYERED | WS_EX_TRANSPARENT; a layered window stays invisible until it gets an opacity
             u.SetWindowLongW(h, -20, u.GetWindowLongW(h, -20) | 0x80000 | 0x20)
             u.SetLayeredWindowAttributes(h, 0, 255, 2)   # LWA_ALPHA, fully opaque: the page's own alpha still shows
+        w.resize(g["w"], g["h"])   # pywebview sizes the window before taking its frame off: it came out a frame's width smaller
         u.SetWindowPos.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint)
         u.SetWindowPos(h, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x13)   # HWND_TOPMOST again (the changes above drop it); SWP_NOSIZE|NOMOVE|NOACTIVATE
         S.log(f"overlay window: see-through {'on' if r == 0 else f'failed {r & 0xFFFFFFFF:#x}'}, locked {locked}")
+        if game:   # the new window took the focus: back to the game (a window gone by now just fails)
+            u.SetForegroundWindow(ctypes.c_void_p(game))
+        while hud is w:   # Windows puts the window activated last on top of the others that are always on top
+            time.sleep(2)
+            u.SetWindowPos(h, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x13)
     except Exception as e:   # a window closed meanwhile, or no .NET: the HUD still works, just not see-through
         S.log(f"overlay window: see-through failed: {e!r}")
 
