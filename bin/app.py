@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import traceback
 import urllib.request
 import webbrowser
 
@@ -48,25 +49,29 @@ update = None              # newer release on GitHub: {"version", "url", "notes"
 updated = None             # first start after an update: {"from", "version", "notes"} until shown
 checked = False            # the update check has finished (or failed)
 SETTINGS = "settings.json"  # the app's Settings page (listen address), next to layouts.json
-_settings_lock = threading.Lock()
+_settings_lock = threading.RLock()   # settings.json: one read or write at a time in this process (listen holds it around its save)
 
 
 def load_settings():
-    try:
-        with open(os.path.join(recording.data_dir(), SETTINGS), encoding="utf-8") as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    with _settings_lock:   # Windows can't swap the file in while it is open here
+        try:
+            with open(os.path.join(recording.data_dir(), SETTINGS), encoding="utf-8") as f:
+                d = json.load(f)
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
 
 
 def save_settings(**kw):
-    d = recording.data_dir()
-    os.makedirs(d, exist_ok=True)
-    tmp = os.path.join(d, SETTINGS + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({**load_settings(), **kw}, f, indent=1)
-    os.replace(tmp, os.path.join(d, SETTINGS))
+    """Changes some settings and keeps the rest. Saves can come at once from several threads (window events)
+    and from the Linux overlay process, so each has its own temp file and the read and write go together."""
+    with _settings_lock:
+        d = recording.data_dir()
+        os.makedirs(d, exist_ok=True)
+        tmp = os.path.join(d, f"{SETTINGS}.{os.getpid()}.{threading.get_ident()}.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({**load_settings(), **kw}, f, indent=1)
+        os.replace(tmp, os.path.join(d, SETTINGS))
 
 
 def lan_ip():
@@ -363,6 +368,34 @@ class GdkRectangle(ctypes.Structure):
 TICK = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)
 
 
+def timer(fn, log=S.log):
+    """A GLib timer callback that keeps running after an error: an uncaught one could stop it for good.
+    Each different error is logged once."""
+    said = set()
+
+    @TICK
+    def run(_):
+        try:
+            return fn()
+        except Exception:
+            msg = traceback.format_exc()[-1800:]
+            if msg not in said:
+                said.add(msg)
+                log(msg)
+            return 1
+    return run
+
+
+def app_log(msg):
+    """The Linux overlay process has no log file of its own: its errors go into the app's (MotorHub/logs)."""
+    try:
+        req = urllib.request.Request(URL + "/api/log", json.dumps({"msg": "overlay process: " + msg}).encode(),
+                                     {"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=1).close()
+    except OSError:
+        S.log("overlay process:", msg)
+
+
 def gtk_libs():
     """The system's GTK, WebKitGTK and GObject (their dependencies' functions too, e.g. GLib and cairo), or None."""
     if getattr(sys, "frozen", False):   # built app: WebKit's helper processes must load the system libraries, not the bundled ones
@@ -406,8 +439,7 @@ def gtk_window(url):
     gtk.gtk_widget_show_all(win)
     seen = {"size": None, "saved": window_size()}
 
-    @TICK
-    def keep_size(_):   # a new size is saved once it holds still for a second; maximized doesn't count
+    def keep_size():   # a new size is saved once it holds still for a second; maximized doesn't count
         w, h = ctypes.c_int(), ctypes.c_int()
         gtk.gtk_window_get_size(win, ctypes.byref(w), ctypes.byref(h))
         now = (w.value, h.value)
@@ -417,7 +449,8 @@ def gtk_window(url):
         seen["size"] = now
         return 1
 
-    gobj.g_timeout_add(1000, keep_size, None)
+    keep = timer(keep_size)   # kept in a variable: GLib calls it until the window closes
+    gobj.g_timeout_add(1000, keep, None)
     gtk.gtk_main()
     return True
 
@@ -472,8 +505,7 @@ def overlay_main():
         seen["saved"] = geo()
         save_settings(overlay=seen["saved"])
 
-    @TICK
-    def tick(_):
+    def tick():
         try:
             with urllib.request.urlopen(URL + "/api/app", timeout=1) as r:
                 o = json.load(r).get("overlay") or {}
@@ -506,7 +538,8 @@ def overlay_main():
                 gtk.cairo_region_destroy(region)
         return 1
 
-    gobj.g_timeout_add(300, tick, None)
+    follow = timer(tick, app_log)
+    gobj.g_timeout_add(300, follow, None)
     gtk.gtk_main()
 
 
