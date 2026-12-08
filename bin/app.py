@@ -331,7 +331,7 @@ def win_hud(locked):
     g = load_settings().get("overlay") or hud_default(0, 0, u.GetSystemMetrics(0), u.GetSystemMetrics(1))   # main screen
     w = webview.create_window(HUD, URL + "/overlay", width=g["w"], height=g["h"], x=g["x"], y=g["y"],
                               on_top=True, frameless=True, transparent=True, easy_drag=not locked, background_color="#05070d")
-    w.events.shown += lambda: see_through(w, locked)
+    threading.Thread(target=see_through, args=(w, locked), daemon=True).start()
     def closing():   # closed with its own X (Lock and Close save in win_hud); returns nothing: False would stop the close
         if hud is w:
             win_save(w)
@@ -355,20 +355,30 @@ class DWM_BLURBEHIND(ctypes.Structure):
 
 def see_through(w, locked):
     """Windows: make the HUD window really see-through, and when locked let clicks go through it. pywebview's
-    transparent only clears WebView2's own background; the form behind it stays solid. Blur-behind with an empty
-    region (no blur) makes DWM use each pixel's alpha, as Tauri does. By the window's own handle: while Lock swaps
-    windows, two share the title."""
-    u, gdi = ctypes.windll.user32, ctypes.windll.gdi32
-    u.GetWindowLongW.argtypes, u.SetWindowLongW.argtypes = (ctypes.c_void_p, ctypes.c_int), (ctypes.c_void_p, ctypes.c_int, ctypes.c_long)
-    u.SetLayeredWindowAttributes.argtypes = (ctypes.c_void_p, ctypes.c_uint32, ctypes.c_ubyte, ctypes.c_uint32)
-    gdi.CreateRectRgn.restype = ctypes.c_void_p
-    h = ctypes.c_void_p(w.native.Handle.ToInt64())   # the WinForms form behind the pywebview window
-    bb = DWM_BLURBEHIND(1 | 2, 1, gdi.CreateRectRgn(0, 0, -1, -1), 0)   # DWM_BB_ENABLE | DWM_BB_BLURREGION
-    r = ctypes.windll.dwmapi.DwmEnableBlurBehindWindow(h, ctypes.byref(bb))
-    if locked:   # GWL_EXSTYLE |= WS_EX_LAYERED | WS_EX_TRANSPARENT; a layered window stays invisible until it gets an opacity
-        u.SetWindowLongW(h, -20, u.GetWindowLongW(h, -20) | 0x80000 | 0x20)
-        u.SetLayeredWindowAttributes(h, 0, 255, 2)   # LWA_ALPHA, fully opaque: the page's own alpha still shows
-    S.log(f"overlay window: see-through {'on' if r == 0 else f'failed {r & 0xFFFFFFFF:#x}'}, locked {locked}")
+    transparent only clears WebView2's own background; the form behind it paints solid grey (except, by luck, the
+    first one). Blur-behind with an empty region (no blur) makes DWM use each pixel's alpha, and a black form is
+    alpha 0 there. Waits for the page: the shown event can fire before a handler is added. By the window's own
+    handle: while Lock swaps windows, two share the title."""
+    try:
+        if not w.events.loaded.wait(20):
+            return
+        from System import Action
+        from System.Drawing import Color
+        u, gdi = ctypes.windll.user32, ctypes.windll.gdi32
+        u.GetWindowLongW.argtypes, u.SetWindowLongW.argtypes = (ctypes.c_void_p, ctypes.c_int), (ctypes.c_void_p, ctypes.c_int, ctypes.c_long)
+        u.SetLayeredWindowAttributes.argtypes = (ctypes.c_void_p, ctypes.c_uint32, ctypes.c_ubyte, ctypes.c_uint32)
+        gdi.CreateRectRgn.restype = ctypes.c_void_p
+        f = w.native   # the WinForms form behind the pywebview window
+        h = ctypes.c_void_p(f.Handle.ToInt64())
+        bb = DWM_BLURBEHIND(1 | 2, 1, gdi.CreateRectRgn(0, 0, -1, -1), 0)   # DWM_BB_ENABLE | DWM_BB_BLURREGION
+        r = ctypes.windll.dwmapi.DwmEnableBlurBehindWindow(h, ctypes.byref(bb))
+        f.Invoke(Action(lambda: setattr(f, "BackColor", Color.Black)))
+        if locked:   # GWL_EXSTYLE |= WS_EX_LAYERED | WS_EX_TRANSPARENT; a layered window stays invisible until it gets an opacity
+            u.SetWindowLongW(h, -20, u.GetWindowLongW(h, -20) | 0x80000 | 0x20)
+            u.SetLayeredWindowAttributes(h, 0, 255, 2)   # LWA_ALPHA, fully opaque: the page's own alpha still shows
+        S.log(f"overlay window: see-through {'on' if r == 0 else f'failed {r & 0xFFFFFFFF:#x}'}, locked {locked}")
+    except Exception as e:   # a window closed meanwhile, or no .NET: the HUD still works, just not see-through
+        S.log(f"overlay window: see-through failed: {e!r}")
 
 
 def action(do, body=None):

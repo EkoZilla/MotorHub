@@ -52,18 +52,18 @@ body{margin:0;height:100vh;display:flex;align-items:center;justify-content:cente
 #wait{font:600 .6rem system-ui,sans-serif;color:var(--dim)}
 /* unlocked: a small bar to pick, lock, reset or close; locked: clicks go through to the game */
 /* the same Strip look as the dashboard: dark glass, faint white lines, round buttons, white for the main one */
-#bar{display:none;position:absolute;z-index:2;top:.15rem;left:2%;gap:.3rem;align-items:center;padding:.12rem .25rem .12rem .4rem;
-  font:600 .4rem system-ui,sans-serif;background:rgba(6,9,16,.82);border:1px solid rgba(255,255,255,.1);border-radius:99px}
+#bar{display:none;position:absolute;z-index:2;top:.15rem;left:2%;gap:.5em;align-items:center;padding:.25em .35em .25em .8em;
+  font:600 max(.5rem,12px) system-ui,sans-serif;background:rgba(6,9,16,.92);border:1px solid rgba(255,255,255,.22);border-radius:99px}
 body.unlocked #bar{display:flex}
 /* Windows: the unlocked HUD has no frame (else it can't be see-through): drag it anywhere, size it by this corner */
 #grip{display:none;position:fixed;right:0;bottom:0;z-index:3;width:.9rem;height:.9rem;cursor:nwse-resize;
   background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50% 60%,transparent 60% 70%,rgba(255,255,255,.55) 70% 80%,transparent 80%)}
 body.unlocked.grip #grip{display:block}
 body.unlocked{outline:1px solid rgba(255,255,255,.16);outline-offset:-1px}
-#bar span,#bar label{color:var(--dim)}
-#bar button,#bar select,#pieces summary{font:600 .4rem system-ui,sans-serif;padding:.08rem .45rem;border-radius:99px;border:1px solid rgba(255,255,255,.14);
-  background:none;color:rgba(225,232,245,.75);cursor:pointer}
-#bar button:hover,#bar select:hover,#pieces summary:hover{border-color:var(--txt);color:var(--txt)}
+#bar span,#bar label{color:rgba(225,232,245,.8)}   /* readable over any game: at least 12px, full-strength text */
+#bar button,#bar select,#pieces summary{font:inherit;padding:.2em .9em;border-radius:99px;border:1px solid rgba(255,255,255,.35);
+  background:rgba(255,255,255,.06);color:var(--txt);cursor:pointer}
+#bar button:hover,#bar select:hover,#pieces summary:hover{border-color:var(--txt);background:rgba(255,255,255,.16)}
 #bar #lock{background:var(--txt);border-color:var(--txt);color:#06080d}
 #bar select option{background:#0b0f18;color:var(--txt)}
 #bar button:focus-visible,#bar select:focus-visible,#pieces summary:focus-visible{outline:2px solid var(--txt);outline-offset:1px}
@@ -73,7 +73,7 @@ body.unlocked{outline:1px solid rgba(255,255,255,.16);outline-offset:-1px}
 #pieces div{position:absolute;top:calc(100% + .2rem);left:0;display:grid;grid-template-columns:auto auto;gap:.12rem .6rem;padding:.25rem .4rem;white-space:nowrap;
   background:rgba(6,9,16,.95);border:1px solid rgba(255,255,255,.1);border-radius:.3rem}
 #pieces label{display:flex;align-items:center;gap:.2rem;color:var(--txt);cursor:pointer}
-#pieces input{width:.45rem;height:.45rem;margin:0;accent-color:var(--txt)}
+#pieces input{width:1em;height:1em;margin:0;accent-color:var(--txt)}
 /* a dashboard instead of the HUD */
 #dash{display:none;position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent}
 body.dash #hud{display:none}body.dash #dash{display:block}
