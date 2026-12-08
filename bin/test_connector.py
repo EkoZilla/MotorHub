@@ -132,6 +132,14 @@ def test_recording():
 
 def test_update_check():
     import app
+    import ssl
+    if not app.WIN:   # the Linux build's OpenSSL finds no certificates of its own: the system's are loaded instead
+        real, none = ssl.get_default_verify_paths, ssl.get_default_verify_paths()._replace(cafile=None, capath=None)
+        ssl.get_default_verify_paths = lambda: none
+        try:
+            assert app.tls().cert_store_stats()["x509_ca"] > 0
+        finally:
+            ssl.get_default_verify_paths = real
     assert app.newer("v0.2.0", "0.1.0") and app.newer("v0.10.0", "0.9.9") and app.newer("v1.0", "0.9.9")
     assert not app.newer("v0.1.0", "0.1.0") and not app.newer("v0.0.9", "0.1.0")
     rel = lambda t, **k: {"tag_name": t, "html_url": "u/" + t, "body": "notes " + t, "published_at": "2027-01-02T00:00:00Z", **k}

@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -165,6 +166,21 @@ def note_version():
         save_settings(version=S.VERSION)
 
 
+CA_FILES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem")
+
+
+def tls():
+    """Checks GitHub's certificate with the system's certificates. The Linux build carries the OpenSSL of the Ubuntu
+    it was built on, which looks only where Ubuntu keeps them: on Fedora and others it found none, so every check failed."""
+    ctx = ssl.create_default_context()
+    d = ssl.get_default_verify_paths()   # None where that place doesn't exist on this system
+    if not WIN and not (d.cafile or d.capath):
+        ca = next((p for p in CA_FILES if os.path.exists(p)), None)
+        if ca:
+            ctx.load_verify_locations(ca)
+    return ctx
+
+
 def check_update():
     """Once at start: is there a newer MotorHub release, and what's in it? Also the notes of what came with
     this version after an update. Offline or no release: nothing happens."""
@@ -175,7 +191,7 @@ def check_update():
         return
     try:
         req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases?per_page=20", headers={"User-Agent": "MotorHub"})
-        with urllib.request.urlopen(req, timeout=10) as r:
+        with urllib.request.urlopen(req, timeout=10, context=tls()) as r:
             releases = json.load(r)
         update = pick_update(releases, S.VERSION)
         if update:
