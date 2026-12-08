@@ -37,6 +37,10 @@ The sidebar on the left lists your dashboards; the blue arrows at its bottom fol
 Layouts are saved in `MotorHub/layouts.json`, so they survive browser changes and move with the folder.
 On a phone-sized screen the panels stack in one column and editing is off.
 
+## Look
+
+MotorHub opens in the **Strip** look: clean and light, in the style of the overlay HUD. App menu > **Settings** > **Look** switches to **Classic**, the original cockpit look, and back. It changes at once; your dashboards stay the same.
+
 ## Overlay over the game
 
 App menu > **Overlay** opens a see-through HUD strip (speed, gear, rev bar, tires, fuel, assist lamps, lap times, boost) that stays on top of the game. The first time it sits along the bottom of your main screen.

@@ -111,7 +111,7 @@ body.settings .pagebar,body.settings #grid,body.settings #empty{display:none}
 #setmsg.ok{color:var(--ok)}#setmsg.bad{color:var(--bad)}
 .setnote{margin-top:1rem;padding:.7rem .9rem;border-radius:6px;background:rgba(61,139,255,.07);border:1px solid rgba(61,139,255,.3);color:#c3cfe6}
 .setnote code,.set code{font-family:var(--mono);color:var(--txt)}
-#setfiles{margin-top:1rem;border-left-color:var(--spd)}
+#setfiles,#setlook{margin-top:1rem;border-left-color:var(--spd)}
 #editbar{display:contents}
 #editbar[hidden]{display:none}
 .hint{flex-basis:100%;margin-top:.2rem;font-size:.85rem;color:var(--dim)}
@@ -290,8 +290,76 @@ html.view,body.view{background:transparent!important;overflow:hidden}
 body.view{display:block;min-height:0}
 body.view #top,body.view #side,body.view .pagebar,body.view .px,body.view .rs,body.view #empty{display:none!important}
 body.view main{padding:.3rem}
+/* Strip look (the default; Settings > Look switches to Classic): the overlay HUD's style for the whole dashboard.
+   No boxes, thin light numbers, white first, dark bands that fade out at the ends. Only html.strip rules, so Classic is untouched. */
+html.strip{--panel:transparent;--well:rgba(255,255,255,.035);--line:rgba(255,255,255,.08);--txt:#f2f5fb;--dim:rgba(225,232,245,.52);--quiet:rgba(225,232,245,.62);--clu:#f2f5fb;
+  --fade:linear-gradient(90deg,transparent,rgba(255,255,255,.16) 12%,rgba(255,255,255,.16) 88%,transparent)}
+html.strip body{background:radial-gradient(ellipse at 50% 120%,#14202f,transparent 60%),radial-gradient(ellipse at 15% -20%,#0f1a28,transparent 55%),#06080d;background-attachment:fixed}
+html.strip #top{background:linear-gradient(90deg,rgba(12,16,26,.92),rgba(12,16,26,.78));backdrop-filter:blur(8px);border-bottom:1px solid;border-image:var(--fade) 1}
+html.strip header h1{font:300 1.4rem system-ui,sans-serif;letter-spacing:.04em}
+html.strip header h1 b{color:var(--txt);font-weight:700}
+html.strip .pill{background:none;border:0;padding:.1rem .35rem;font-size:.8rem;color:var(--dim)}
+html.strip .pill.ok,html.strip .pill.bad,html.strip .pill.warn{box-shadow:none;border:0}
+html.strip .pill.ok::before,html.strip .pill.bad::before{content:'';display:inline-block;width:.45rem;height:.45rem;margin-right:.45rem;border-radius:50%;background:currentColor;box-shadow:0 0 .5rem currentColor;vertical-align:.05rem}
+html.strip .pill.upd{border:1px solid var(--warn);border-radius:99px}
+html.strip .rec{background:none;color:var(--txt);border:1px solid rgba(255,255,255,.18);border-radius:99px;padding:.15rem .9rem}
+html.strip .rec.on{background:var(--bad);border-color:var(--bad);color:#06080d}
+html.strip #side{background:linear-gradient(180deg,rgba(12,16,26,.88),rgba(12,16,26,.45));border-right:0}
+html.strip .navi{color:var(--quiet)}
+html.strip .navi svg{background:none;border:0;color:var(--dim)}
+html.strip .navi:hover{background:rgba(255,255,255,.04);color:var(--txt)}
+html.strip .navi:hover svg{color:var(--txt)}
+html.strip .navi.on{background:linear-gradient(90deg,rgba(255,255,255,.07),transparent);color:var(--txt)}
+html.strip .navi.on svg{color:var(--txt);box-shadow:none}
+html.strip .navi.on::before{width:2px;background:var(--txt);box-shadow:none}
+html.strip #newpage svg,html.strip #imppage svg{border:0}
+html.strip #newpage:hover,html.strip #newpage:hover svg,html.strip #imppage:hover,html.strip #imppage:hover svg{color:var(--txt)}
+html.strip #collapse{background:none;border-color:rgba(255,255,255,.16);color:var(--dim)}
+html.strip #collapse:hover{color:var(--txt);border-color:var(--txt);background:none}
+html.strip .pagebar h2,html.strip #settings h2{font:300 2.2rem/1.1 system-ui,sans-serif;letter-spacing:.01em}
+html.strip .tb{border-radius:99px}
+html.strip .tb.ghost{background:none;border-color:rgba(255,255,255,.14);color:var(--quiet)}
+html.strip .tb.ghost:hover{border-color:var(--txt);color:var(--txt)}
+:where(html.strip) button{background:var(--txt);color:#06080d}   /* as weak as the plain button rule, so tabs and other buttons keep their own look */
+html.strip .card{clip-path:none;background:transparent;border:0;border-top:1px solid;border-image:var(--fade) 1;border-radius:0}
+html.strip .card::before{display:none}
+html.strip .card h2{font:500 .95rem system-ui,sans-serif;color:var(--dim)}
+html.strip.view .card{background:linear-gradient(90deg,transparent,rgba(6,9,16,.7) 1.5rem,rgba(6,9,16,.7) calc(100% - 1.5rem),transparent)}
+html.strip .box,html.strip .tile,html.strip .wt,html.strip .lap{background:none;border:0;border-radius:0}
+html.strip .tile,html.strip .wt{border-bottom:1px solid var(--line)}
+html.strip .box .num{font:200 5rem/1 system-ui,sans-serif;letter-spacing:.01em}
+html.strip .box.mid .num{font-size:5.4rem}
+html.strip .tile .v{font:300 1.55rem/1.25 system-ui,sans-serif}
+html.strip .wt svg{color:var(--quiet)}
+html.strip .lap .v{font:300 2.1rem/1.15 system-ui,sans-serif}
+html.strip #lt_last{color:var(--txt)}html.strip #lt_best{color:#c084fc;text-shadow:none}
+html.strip .pv{font:300 2.4rem/1 system-ui,sans-serif}
+html.strip .vb{width:1rem;border-radius:2px;background:rgba(255,255,255,.08)}
+html.strip .vb>i{box-shadow:none}
+html.strip .cv canvas{background:transparent;border:0}
+html.strip .shift{background:none;border:0;gap:.35rem}
+html.strip .led{width:2rem;height:.32rem;border-radius:2px;background:rgba(255,255,255,.1);box-shadow:none}
+html.strip .led.on{box-shadow:none}
+html.strip .steer{height:.18rem;background:rgba(255,255,255,.1)}
+html.strip #steerknob{height:.5rem;box-shadow:none}
+html.strip .lamp{background:none;border:1.5px solid rgba(255,255,255,.1);border-radius:99px;color:rgba(225,232,245,.16)}
+html.strip .lamp.on{background:color-mix(in srgb,var(--c) 14%,transparent)}
+html.strip .tire{border-radius:.7rem;background-image:none;box-shadow:none}
+html.strip .chassis::before{border-color:rgba(255,255,255,.1)}
+html.strip .axle::before{background:rgba(255,255,255,.1)}
+html.strip th{color:var(--dim)}
+html.strip tr:hover td{background:rgba(255,255,255,.03)}
+html.strip .set{background:linear-gradient(90deg,rgba(12,16,26,.75),rgba(12,16,26,.35));border:0;border-left:2px solid var(--txt);border-radius:0}
+html.strip #setfiles{border-left-color:var(--quiet)}
+html.strip .opt{background:none;border-color:var(--line)}
+html.strip .opt:has(input:checked){border-color:var(--txt);background:rgba(255,255,255,.05)}
+html.strip .opt input[type=radio]{accent-color:var(--txt)}
+html.strip .setnote{background:rgba(255,255,255,.04);border-color:var(--line)}
+html.strip .menu,html.strip #upddlg{background:#0b0f18;border-color:rgba(255,255,255,.12)}
+html.strip :focus-visible{outline-color:var(--txt)}
 @media(prefers-reduced-motion:reduce){.lamp.blink.on,.shift.flash .led{animation:none}#side,#collapse svg{transition:none}}
 </style>
+<script>if (localStorage.getItem('mh.theme') !== 'classic') document.documentElement.classList.add('strip');   // the Look, before anything is drawn</script>
 </head>
 <body>
 <header id="top">
@@ -360,6 +428,12 @@ body.view main{padding:.3rem}
         <br><input type="text" id="bindip" placeholder="192.168.1.20" maxlength="15" aria-label="Address of the game PC" spellcheck="false"></small></label>
       <div class="setrow"><button class="tb" id="setsave">Save</button><span id="setmsg" role="status"></span></div>
       <div class="setnote" id="sethint"></div>
+    </form>
+    <form class="set" id="setlook">
+      <h3>Look</h3>
+      <p>How the dashboard looks. Your panels and layouts stay the same.</p>
+      <label class="opt"><input type="radio" name="look" value="strip"><b>Strip</b><small>Clean and light, in the style of the overlay HUD (default).</small></label>
+      <label class="opt"><input type="radio" name="look" value="classic"><b>Classic</b><small>The original cockpit look with panels and glowing accents.</small></label>
     </form>
     <div class="set" id="setfiles">
       <h3>Your files</h3>
@@ -1271,6 +1345,13 @@ function fillSettings(st) {
     `In the game on the other PC: Telemetry Target Address <code>${esc(addr || 'this PC\'s address')}</code>, Telemetry Port ${port}. ` +
     `This PC's firewall must let UDP port ${st.port} in (Windows asks the first time).`;
 }
+$('setlook').look.value = document.documentElement.classList.contains('strip') ? 'strip' : 'classic';
+$('setlook').onchange = () => {   // applies at once; this browser (or the app's window) remembers it
+  const strip = $('setlook').look.value === 'strip';
+  document.documentElement.classList.toggle('strip', strip);
+  localStorage.setItem('mh.theme', strip ? 'strip' : 'classic');
+  requestAnimationFrame(() => { drawCharts(); drawMap(); drawPower(); });
+};
 for (const b of document.querySelectorAll('#setfiles button')) b.onclick = () =>
   post('/api/app', {do: 'folder', sub: b.dataset.sub}).then(flash).catch(() => flash({ok: false, message: 'MotorHub is not answering.'}));
 $('bindip').onfocus = $('bindip').oninput = () => { $('setform').bind.value = 'custom'; };
