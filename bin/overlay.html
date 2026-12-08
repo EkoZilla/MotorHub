@@ -55,6 +55,10 @@ body{margin:0;height:100vh;display:flex;align-items:center;justify-content:cente
 #bar{display:none;position:absolute;z-index:2;top:.15rem;left:2%;gap:.3rem;align-items:center;padding:.12rem .25rem .12rem .4rem;
   font:600 .4rem system-ui,sans-serif;background:rgba(6,9,16,.82);border:1px solid rgba(255,255,255,.1);border-radius:99px}
 body.unlocked #bar{display:flex}
+/* Windows: the unlocked HUD has no frame (else it can't be see-through): drag it anywhere, size it by this corner */
+#grip{display:none;position:fixed;right:0;bottom:0;z-index:3;width:.9rem;height:.9rem;cursor:nwse-resize;
+  background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50% 60%,transparent 60% 70%,rgba(255,255,255,.55) 70% 80%,transparent 80%)}
+body.unlocked.grip #grip{display:block}
 body.unlocked{outline:1px solid rgba(255,255,255,.16);outline-offset:-1px}
 #bar span,#bar label{color:var(--dim)}
 #bar button,#bar select,#pieces summary{font:600 .4rem system-ui,sans-serif;padding:.08rem .45rem;border-radius:99px;border:1px solid rgba(255,255,255,.14);
@@ -96,6 +100,7 @@ body.dash #hud{display:none}body.dash #dash{display:block}
     <div class="arc it" id="boostg"><svg viewBox="0 0 40 24"><path class="bg" d="M4 22a16 16 0 0 1 32 0" pathLength="100"/><path class="val" d="M4 22a16 16 0 0 1 32 0" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><em id="boost">-</em><small>BOOST BAR</small></div>
 </div>
 <iframe id="dash" title="Dashboard" allowtransparency="true"></iframe>
+<div id="grip" title="Drag to resize the overlay"></div>
 <script src="/tires.js"></script>
 <script>
 const $ = id => document.getElementById(id);
@@ -172,12 +177,23 @@ async function mode() {   // locked or not, what to show and which pieces, from 
     if (!queued && JSON.stringify(o.hide || []) !== hiddenNow) hidePieces(o.hide || []);   // not while a click is being saved
     if (o.locked) $('pieces').open = false;
     if (!o.locked && !document.body.classList.contains('unlocked')) pages();   // just unlocked: dashboards may have changed
-    document.body.classList.toggle('unlocked', !o.locked);
+    document.body.classList.toggle('unlocked', !o.locked); document.body.classList.toggle('grip', !!o.grip);
     show(o.page || '');
   } catch (e) {}
 }
 const modeLoop = () => mode().then(() => setTimeout(modeLoop, 1000));
 $('lock').onclick = () => act('lock');
+$('grip').onpointerdown = e => {   // the window grows with the pointer; screen coordinates stay put while it does
+  e.preventDefault(); e.stopPropagation(); $('grip').setPointerCapture(e.pointerId);
+  const x0 = e.screenX, y0 = e.screenY, w0 = innerWidth, h0 = innerHeight;
+  let busy = false;
+  $('grip').onpointermove = m => {
+    if (busy) return;   // one resize at a time
+    busy = true;
+    act('size', {w: w0 + m.screenX - x0, h: h0 + m.screenY - y0}).finally(() => { busy = false; });
+  };
+  $('grip').onpointerup = () => { $('grip').onpointermove = null; };
+};
 $('close').onclick = () => act('close');
 $('reset').onclick = () => {
   if (confirm('Reset the overlay? It goes back to its first place and size along the bottom of the screen, shows the HUD again with all its pieces.')) act('reset');

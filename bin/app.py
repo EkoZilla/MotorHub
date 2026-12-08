@@ -246,7 +246,7 @@ def hud_state():
     up = hud_open and (hud is not None if WIN else running(hud))
     conf = load_settings()
     return {"open": up, "locked": up and hud_locked, "page": conf.get("overlay_page") or "", "hide": conf.get("overlay_hide") or [],
-            "reset": hud_reset}
+            "reset": hud_reset, "grip": WIN}
 
 
 def hud_default(x, y, w, h):
@@ -272,9 +272,20 @@ def overlay(cmd, body=None):
     if cmd == "reset":     # first place and size, the HUD shown
         save_settings(overlay=None, overlay_page="", overlay_hide=[])
         hud_reset += 1
-        if WIN and up:
-            win_hud(hud_locked, keep=False)
+        if WIN and hud:   # the same window to its first place: replacing it would cut off this very request
+            u = ctypes.windll.user32
+            g = hud_default(0, 0, u.GetSystemMetrics(0), u.GetSystemMetrics(1))
+            hud.resize(g["w"], g["h"])
+            hud.move(g["x"], g["y"])
         return {"ok": True, "message": "Overlay reset."}
+    if cmd == "size":      # Windows: the unlocked HUD's corner grip (it has no frame to drag)
+        try:
+            w, h = int((body or {}).get("w")), int((body or {}).get("h"))
+        except (TypeError, ValueError):
+            return {"ok": False}
+        if WIN and hud and not hud_locked:
+            hud.resize(max(200, min(w, 10000)), max(60, min(h, 4000)))
+        return {"ok": True}
     if cmd == "hide":      # HUD pieces switched off in its Pieces list
         hide = (body or {}).get("hide")
         ok = isinstance(hide, list) and len(hide) <= 20 and all(isinstance(h, str) and len(h) <= 20 for h in hide)
@@ -304,22 +315,22 @@ def overlay(cmd, body=None):
                                    "The game must run windowed or borderless, not fullscreen."}
 
 
-def win_hud(locked, keep=True):
-    """Windows: replace the HUD window. Unlocked a normal window to move and size; locked frameless, transparent,
-    on top and click-through at the same place. None: close it. Position and size are kept in settings.json."""
+def win_hud(locked):
+    """Windows: replace the HUD window, frameless, see-through and on top either way (a framed window can't be
+    see-through on Windows). Unlocked it is dragged to move and resized by its corner grip (the page's cmd size);
+    locked clicks go through. None: close it. Position and size are kept in settings.json."""
     global hud
     import webview
     if hud:
         old, hud = hud, None
-        if keep:
-            win_save(old)
+        win_save(old)
         old.destroy()
     if locked is None:
         return
     u = ctypes.windll.user32
     g = load_settings().get("overlay") or hud_default(0, 0, u.GetSystemMetrics(0), u.GetSystemMetrics(1))   # main screen
     w = webview.create_window(HUD, URL + "/overlay", width=g["w"], height=g["h"], x=g["x"], y=g["y"],
-                              on_top=True, frameless=locked, transparent=locked, easy_drag=False, background_color="#05070d")
+                              on_top=True, frameless=True, transparent=True, easy_drag=not locked, background_color="#05070d")
     if locked:
         w.events.shown += lambda: click_through(w)
     def closing():   # closed with its own X (Lock and Close save in win_hud); returns nothing: False would stop the close

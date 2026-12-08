@@ -99,7 +99,7 @@ Both choices are saved with your dashboards in `layouts.json`, so they come back
 App menu > **Overlay** opens a see-through HUD strip (speed, gear, rev bar, tires, fuel, assist lamps, lap times, boost) that stays on top of the game. The first time it sits along the bottom of your main screen.
 
 1. Run the game **windowed or borderless**. Nothing can be drawn over exclusive fullscreen.
-2. Move and resize the HUD by its title bar and edges, then press **Lock** on it. Locked, it has no frame and your clicks go through to the game.
+2. Move and resize the HUD, then press **Lock** on it. On Linux use its title bar and edges. On Windows it has no frame, so it stays see-through: drag it to move it, and drag the small grip in its bottom-right corner to resize it. Locked, it has no frame and your clicks go through to the game.
 3. **Show** on the unlocked HUD picks what it shows: the HUD, or any dashboard. For the game, make a small dashboard with only the panels you want and pick it here.
 4. **Pieces** on the unlocked HUD chooses what it shows: tires, fuel, the ABS/TC/P/LIM lamps, speed and gear, lap times, the hot and shift lamps, boost. The band closes up around what's left.
 5. To move it again, press **Ctrl+Shift+O**, also while you drive, or **Overlay** in the App menu. **Ctrl+Shift+O** locks it again. **Close** on the HUD closes it. Its place and size are saved as soon as you change them, so it opens in the same spot next time. **Reset** on the unlocked HUD puts it back along the bottom of the screen, showing the HUD with all its pieces (it asks first).
