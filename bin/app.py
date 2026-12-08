@@ -34,7 +34,8 @@ SELF = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, o
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if WIN else 0
 CLAUDE_UDP = 33331          # the app forwards every packet here for Claude's own connector
 TERMINALS = (["konsole", "--nofork", "-e"], ["xterm", "-e"], ["gnome-terminal", "--wait", "--"])
-SYSTEM_LIBS = ("libgtk-3.so.0", "libwebkit2gtk-4.1.so.0", "libgobject-2.0.so.0")
+SYSTEM_LIBS = ("libgtk-3.so.0", "libwebkit2gtk-4.1.so.0", "libgobject-2.0.so.0", "libX11.so.6")
+HOTKEY = "Ctrl+Shift+O"    # locks and unlocks the overlay, also while the game has the focus
 REPO = "EkoZilla/MotorHub"
 GUIDE = f"https://github.com/{REPO}/blob/main/docs/GUIDE.md"
 store = sim = claude = None   # sim and claude: processes started from the dashboard, stopped when the app closes
@@ -246,13 +247,18 @@ def overlay(cmd, body=None):
         ok = isinstance(hide, list) and len(hide) <= 20 and all(isinstance(h, str) and len(h) <= 20 for h in hide)
         save_settings(overlay_hide=hide if ok else [])
         return {"ok": ok}
+    if cmd == "toggle":    # the hotkey: lock an unlocked overlay, unlock a locked one (below)
+        if not up:
+            return {"ok": False, "message": "The overlay is not open."}
+        if not hud_locked:
+            return overlay("lock")
     if cmd == "lock":
         if not up:
             return {"ok": False, "message": "The overlay is not open."}
         hud_locked = True
         if WIN:
             win_hud(True)
-        return {"ok": True, "message": "Overlay locked: clicks go to the game. Unlock it from the App menu."}
+        return {"ok": True, "message": f"Overlay locked: clicks go to the game. Unlock it with {HOTKEY} or from the App menu."}
     if up and not hud_locked:
         return {"ok": True, "message": "The overlay is open: move it, then press Lock on it."}
     hud_open, hud_locked = True, False
@@ -282,9 +288,11 @@ def win_hud(locked, keep=True):
     w = webview.create_window(HUD, URL + "/overlay", width=g["w"], height=g["h"], x=g["x"], y=g["y"],
                               on_top=True, frameless=locked, transparent=locked, easy_drag=False, background_color="#05070d")
     if locked:
-        w.events.shown += click_through
-    w.events.moved += lambda *a: hud is w and win_save(w)     # every move and resize is kept at once
-    w.events.resized += lambda *a: hud is w and win_save(w)
+        w.events.shown += lambda: click_through(w)
+    def closing():   # closed with its own X (Lock and Close save in win_hud); returns nothing: False would stop the close
+        if hud is w:
+            win_save(w)
+    w.events.closing += closing
 
     def closed():   # closed with the window's own X while unlocked
         global hud, hud_open
@@ -298,9 +306,11 @@ def win_save(w):
     save_settings(overlay={"x": w.x, "y": w.y, "w": w.width, "h": w.height})
 
 
-def click_through():
+def click_through(w):
+    """Windows: clicks go through this window. By its own handle: while Lock swaps windows, two share the title."""
     u = ctypes.windll.user32
-    h = u.FindWindowW(None, HUD)
+    u.GetWindowLongW.argtypes, u.SetWindowLongW.argtypes = (ctypes.c_void_p, ctypes.c_int), (ctypes.c_void_p, ctypes.c_int, ctypes.c_long)
+    h = ctypes.c_void_p(w.native.Handle.ToInt64())   # the WinForms form behind the pywebview window
     u.SetWindowLongW(h, -20, u.GetWindowLongW(h, -20) | 0x80000 | 0x20)   # GWL_EXSTYLE |= WS_EX_LAYERED | WS_EX_TRANSPARENT
 
 
@@ -401,7 +411,7 @@ def gtk_libs():
     if getattr(sys, "frozen", False):   # built app: WebKit's helper processes must load the system libraries, not the bundled ones
         os.environ["LD_LIBRARY_PATH"] = os.environ.get("LD_LIBRARY_PATH_ORIG", "")
     try:   # names from a tuple, not literals: PyInstaller would otherwise bundle WebKit (~150 MB) into the app
-        gtk, wk, gobj = (ctypes.CDLL(n) for n in SYSTEM_LIBS)
+        gtk, wk, gobj = (ctypes.CDLL(n) for n in SYSTEM_LIBS[:3])
     except OSError:
         return None
     if not gtk.gtk_init_check(None, None):
@@ -455,6 +465,72 @@ def gtk_window(url):
     return True
 
 
+ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+
+
+def x11_hotkey():
+    """Linux overlay process: grabs the hotkey on the X server, where the game runs too (Proton, XWayland on Wayland),
+    so it works while the game has the focus (not while a native Wayland window has it). Returns a function that
+    says whether it was pressed since the last call, or None if there is no X server or the key is taken."""
+    if not os.environ.get("DISPLAY"):
+        return None
+    try:
+        x = ctypes.CDLL(SYSTEM_LIBS[3])
+    except OSError:
+        return None
+    x.XOpenDisplay.restype, x.XOpenDisplay.argtypes = ctypes.c_void_p, (ctypes.c_char_p,)
+    x.XDefaultRootWindow.restype, x.XDefaultRootWindow.argtypes = ctypes.c_ulong, (ctypes.c_void_p,)
+    x.XStringToKeysym.restype, x.XStringToKeysym.argtypes = ctypes.c_ulong, (ctypes.c_char_p,)
+    x.XKeysymToKeycode.restype, x.XKeysymToKeycode.argtypes = ctypes.c_ubyte, (ctypes.c_void_p, ctypes.c_ulong)
+    x.XGrabKey.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_uint, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_int)
+    x.XSync.argtypes, x.XPending.argtypes = (ctypes.c_void_p, ctypes.c_int), (ctypes.c_void_p,)
+    x.XNextEvent.argtypes, x.XSetErrorHandler.restype = (ctypes.c_void_p, ctypes.c_void_p), ctypes.c_void_p
+    dpy = x.XOpenDisplay(None)
+    if not dpy:
+        return None
+    root, code, failed = x.XDefaultRootWindow(dpy), x.XKeysymToKeycode(dpy, x.XStringToKeysym(b"o")), []
+    on_error = ERROR_HANDLER(lambda d, e: failed.append(1) or 0)   # Xlib's own handler would end the process
+    old = x.XSetErrorHandler(on_error)
+    for locks in (0, 2, 16, 18):              # Ctrl+Shift (4|1), also with Caps Lock (2) and Num Lock (16) on
+        x.XGrabKey(dpy, code, 4 | 1 | locks, root, 0, 1, 1)   # GrabModeAsync for pointer and keyboard
+    x.XSync(dpy, 0)
+    x.XSetErrorHandler(ctypes.c_void_p(old))  # back to GTK's
+    if failed:
+        S.log(f"overlay: {HOTKEY} is taken by another program")
+        return None
+    ev = (ctypes.c_long * 24)()               # an XEvent; its first int is the type
+
+    def pressed():
+        hit = False
+        while x.XPending(dpy):
+            x.XNextEvent(dpy, ev)
+            hit = hit or ctypes.c_int.from_buffer(ev).value == 2   # KeyPress
+        return hit
+    return pressed
+
+
+def win_hotkey():
+    """Windows: the hotkey locks or unlocks the overlay from anywhere, the game included. Runs in its own thread."""
+    import ctypes.wintypes
+    u = ctypes.windll.user32
+    if not u.RegisterHotKey(None, 1, 0x2 | 0x4 | 0x4000, 0x4F):   # MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, the O key
+        S.log(f"overlay: {HOTKEY} is taken by another program")
+        return
+    msg = ctypes.wintypes.MSG()
+    while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+        if msg.message == 0x0312:   # WM_HOTKEY
+            try:
+                overlay("toggle")
+            except Exception as e:
+                S.log("overlay hotkey:", repr(e))
+
+
+def post_app(body):
+    """The Linux overlay process asks the app (same as the page's buttons)."""
+    req = urllib.request.Request(URL + "/api/app", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=1).close()
+
+
 def overlay_main():
     """Linux HUD process (motortown --overlay, started by the app): a transparent window kept above the game.
     Follows the app's overlay state: unlocked has a title bar to move and resize it; locked has none and
@@ -494,6 +570,7 @@ def overlay_main():
     gobj.g_signal_connect_data(win, b"destroy", ctypes.cast(gtk.gtk_main_quit, ctypes.c_void_p), None, None, 0)
     gtk.gtk_widget_show_all(win)
     locked, seen = [False], {"reset": None, "geo": None, "saved": dict(g), "again": None}
+    hotkey = x11_hotkey()
 
     def geo():
         x, y, w, h = (ctypes.c_int() for _ in range(4))
@@ -515,6 +592,8 @@ def overlay_main():
             save()
             gtk.gtk_main_quit()
             return 0
+        if hotkey and hotkey():
+            post_app({"do": "overlay", "cmd": "toggle"})
         if seen["again"]:    # once more: the window manager may have squeezed it while it was still at its old place
             place(seen["again"])
             seen["again"] = None
@@ -549,7 +628,14 @@ def webview_window(url):
         import webview
         w, h = window_size()
         win = webview.create_window("MotorHub", url, width=w, height=h, background_color="#05070d")
-        win.events.resized += lambda *a: save_settings(window={"w": win.width, "h": win.height})   # kept for the next start
+        big = [False]                    # maximized or minimized: that size isn't kept
+        win.events.maximized += lambda: big.__setitem__(0, True)
+        win.events.minimized += lambda: big.__setitem__(0, True)
+        win.events.restored += lambda: big.__setitem__(0, False)
+        def closing():   # the size is saved once, at close; returns nothing: False would stop the close
+            if not big[0]:
+                save_settings(window={"w": win.width, "h": win.height})
+        win.events.closing += closing
         webview.start()
         return True
     except Exception as e:
@@ -563,7 +649,6 @@ def main():
         k = ctypes.windll.kernel32    # double-clicked: drop the empty console window, keep it when started from a terminal
         if k.GetConsoleProcessList((ctypes.c_uint * 2)(), 2) == 1:
             k.FreeConsole()
-    url = URL
     try:
         conf = load_settings()
         saved = conf.get("bind")
@@ -580,13 +665,15 @@ def main():
         S.log("telemetry port busy, opening the running MotorHub:", e)
     else:
         atexit.register(cleanup)
+        if WIN:
+            threading.Thread(target=win_hotkey, daemon=True).start()
         note_version()
         threading.Thread(target=check_update, daemon=True).start()
         if not dashboard.start(store):
             sys.exit("The dashboard port is taken by another program.")
-    if (webview_window if WIN else gtk_window)(url):
+    if (webview_window if WIN else gtk_window)(URL):
         return
-    webbrowser.open(url)          # no app window possible: the browser shows the same dashboard
+    webbrowser.open(URL)          # no app window possible: the browser shows the same dashboard
     if store:
         S.log("MotorHub runs until you press Quit in the dashboard's App menu (or Ctrl+C).")
         try:

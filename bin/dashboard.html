@@ -574,6 +574,10 @@ const SURF = ['default','grass','dirt','vehicle','metal','asphalt','wood','snow'
 const HIST_N = 600;               // 60 s at 10 Hz
 const hist = [];
 const GRID = '#1b2740', DIM = '#6f7f9c', CY = '#22d3ee', OR = '#fb923c';
+// chart ink: grid, labels, glow and the G-force trail follow the Look (Strip: faint white, no glow); data colours stay
+const ink = () => document.documentElement.classList.contains('strip')
+  ? {grid: 'rgba(255,255,255,.08)', dim: 'rgba(225,232,245,.5)', glow: 0, dot: '242,245,251'}
+  : {grid: GRID, dim: DIM, glow: 1, dot: '34,211,238'};
 const RED = '#ff4545', AMB = '#ffb020', GRN = '#2bd46a', BLU = '#3d8bff', WHT = '#e3ecff', YEL = '#facc15';
 const REM = () => parseFloat(getComputedStyle(document.documentElement).fontSize);
 let curRun = null, offline = true, maxFwd = 99, spdMax = 0, maxRun = null;
@@ -801,13 +805,13 @@ function setup(cv) {
 }
 function lineChart(cv, series, ymin, ymax, n = HIST_N, yfmt = v => v) {
   const [c, w, h] = setup(cv), L = REM() * 3, T = 6, B = 6;
-  c.fillStyle = DIM; c.strokeStyle = GRID; c.lineWidth = 1;
+  const k = ink(); c.fillStyle = k.dim; c.strokeStyle = k.grid; c.lineWidth = 1;
   for (let k = 0; k <= 4; k++) {
     const y = T + (h - T - B) * k / 4; c.beginPath(); c.moveTo(L, y); c.lineTo(w, y); c.stroke();
     c.fillText(yfmt(ymax - (ymax - ymin) * k / 4), 4, y + 4);
   }
   for (const s of series) {
-    c.strokeStyle = s.color; c.lineWidth = 2; c.shadowColor = s.color; c.shadowBlur = 6; c.setLineDash(s.dash || []); c.beginPath();
+    c.strokeStyle = s.color; c.lineWidth = 2; c.shadowColor = s.color; c.shadowBlur = 6 * k.glow; c.setLineDash(s.dash || []); c.beginPath();
     s.data.forEach((v, i) => {
       const x = L + (w - L) * (i + n - s.data.length) / (n - 1);
       const y = T + (h - T - B) * (1 - (Math.max(ymin, Math.min(ymax, v)) - ymin) / (ymax - ymin || 1));
@@ -834,15 +838,15 @@ function drawG() {
   if (!$('gcv').offsetWidth) return;
   const [c, w, h] = setup($('gcv')), cx = w / 2, cy = h / 2, R = Math.max(4, Math.min(w, h) / 2 - 8);
   const gmax = Math.max(1.5, ...hist.slice(-40).map(p => Math.hypot(p.lat, p.lon)));
-  c.strokeStyle = GRID; c.lineWidth = 1;
+  const ik = ink(); c.strokeStyle = ik.grid; c.lineWidth = 1;
   for (let k = 1; k <= 3; k++) { c.beginPath(); c.arc(cx, cy, R * k / 3, 0, 7); c.stroke(); }
   c.beginPath(); c.moveTo(cx - R, cy); c.lineTo(cx + R, cy); c.moveTo(cx, cy - R); c.lineTo(cx, cy + R); c.stroke();
-  c.fillStyle = DIM; c.fillText(gmax.toFixed(1) + ' g', cx + R - REM() * 2.5, cy - 4);
+  c.fillStyle = ik.dim; c.fillText(gmax.toFixed(1) + ' g', cx + R - REM() * 2.5, cy - 4);
   const tail = hist.slice(-40);        // 4 s
   tail.forEach((p, i) => {
     const last = i === tail.length - 1;
-    c.fillStyle = last ? '#fff' : `rgba(34,211,238,${0.1 + 0.9 * i / tail.length})`;
-    c.shadowColor = CY; c.shadowBlur = last ? 14 : 0;
+    c.fillStyle = last ? '#fff' : `rgba(${ik.dot},${0.1 + 0.9 * i / tail.length})`;
+    c.shadowColor = CY; c.shadowBlur = last ? 14 * ik.glow : 0;
     c.beginPath(); c.arc(cx + p.lat / gmax * R, cy - p.lon / gmax * R, last ? 6 : 2.5, 0, 7); c.fill();
   });
   c.shadowBlur = 0;
@@ -904,14 +908,14 @@ function drawPower() {
   const x0 = curve[0][0], x1 = curve[curve.length - 1][0] || 1;
   const kmax = Math.max(...curve.map(p => p[1])) * 1.1 || 1, nmax = Math.max(...curve.map(p => p[2])) * 1.1 || 1;
   const X = r => L + (w - L - 8) * (r - x0) / (x1 - x0 || 1);
-  c.fillStyle = DIM; c.textAlign = 'center';
+  const k = ink(); c.fillStyle = k.dim; c.textAlign = 'center';
   const step = Math.max(500, Math.ceil((x1 - x0) / 6 / 500) * 500);
   for (let r = Math.ceil(x0 / step) * step; r <= x1; r += step) c.fillText(r, X(r), h - 3);
   c.textAlign = 'left';
-  const draw = (idx, mx, col) => { c.strokeStyle = col; c.lineWidth = 2; c.shadowColor = col; c.shadowBlur = 8; c.beginPath();
+  const draw = (idx, mx, col) => { c.strokeStyle = col; c.lineWidth = 2; c.shadowColor = col; c.shadowBlur = 8 * k.glow; c.beginPath();
     curve.forEach((p, i) => { const x = X(p[0]), y = T + (h - T - B) * (1 - p[idx] / mx); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke(); c.shadowBlur = 0; };
   draw(1, kmax, OR); draw(2, nmax, CY);
-  c.fillStyle = DIM; c.fillText(Math.round(kmax) + ' kW / ' + Math.round(nmax) + ' N·m at the top (separate scales)', L + 4, T + REM());
+  c.fillStyle = k.dim; c.fillText(Math.round(kmax) + ' kW / ' + Math.round(nmax) + ' N·m at the top (separate scales)', L + 4, T + REM());
 }
 
 /* ---------- runs, compare, laps ---------- */
@@ -1058,7 +1062,7 @@ function drawMap() {
     const [ax, ay] = P(trail[i - 1]), [bx, by] = P(trail[i]);
     c.strokeStyle = heat(trail[i][2], 0, vmax); c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke();
   }
-  const [cx, cy] = P(trail[trail.length - 1]); c.fillStyle = '#fff'; c.shadowColor = CY; c.shadowBlur = 14; c.beginPath(); c.arc(cx, cy, 5, 0, 7); c.fill(); c.shadowBlur = 0;
+  const [cx, cy] = P(trail[trail.length - 1]); c.fillStyle = '#fff'; c.shadowColor = CY; c.shadowBlur = 14 * ink().glow; c.beginPath(); c.arc(cx, cy, 5, 0, 7); c.fill(); c.shadowBlur = 0;
   $('maptxt').textContent = `${((x1 - x0) / 100).toFixed(0)} × ${((y1 - y0) / 100).toFixed(0)} m, colour = speed (blue slow, red ${vmax.toFixed(0)} km/h)`;
 }
 $('mapclr').onclick = () => { trail.length = 0; drawMap(); };
@@ -1110,16 +1114,24 @@ for (const sec of document.querySelectorAll('#stash > section[data-panel]')) {
   sec.querySelector('.rs').addEventListener('pointerdown', e => { if (editing) drag(e, id, 'size'); });
 }
 
-// Gauges: rpm as shift lights or as one bar; this browser (or the app's window) remembers the choice
-{
-  const g = panelEl('cluster'), sel = document.createElement('select');
-  sel.className = 'popt'; sel.title = 'How the rpm is shown'; sel.setAttribute('aria-label', 'How the rpm is shown');
-  sel.innerHTML = '<option value="lights">RPM: lights</option><option value="bar">RPM: bar</option>';
-  sel.value = localStorage.getItem('mh.rpm') === 'bar' ? 'bar' : 'lights';
-  g.dataset.rpm = sel.value;
-  sel.onchange = () => { g.dataset.rpm = sel.value; localStorage.setItem('mh.rpm', sel.value); };
-  g.querySelector('.phead').insertBefore(sel, g.querySelector('.phead .sz'));
+// Look (Strip or Classic) and the Gauges rpm (lights or bar): saved with the layouts in layouts.json, so the app's window
+// and any browser match; this browser keeps a copy only so the page is drawn in the right look before layouts.json arrives
+const prefs = {look: document.documentElement.classList.contains('strip') ? 'strip' : 'classic',
+               rpm: localStorage.getItem('mh.rpm') === 'bar' ? 'bar' : 'lights'};
+const rpmSel = document.createElement('select');
+rpmSel.className = 'popt'; rpmSel.title = 'How the rpm is shown'; rpmSel.setAttribute('aria-label', 'How the rpm is shown');
+rpmSel.innerHTML = '<option value="lights">RPM: lights</option><option value="bar">RPM: bar</option>';
+panelEl('cluster').querySelector('.phead').insertBefore(rpmSel, panelEl('cluster').querySelector('.phead .sz'));
+function applyPrefs() {
+  document.documentElement.classList.toggle('strip', prefs.look === 'strip');
+  localStorage.setItem('mh.theme', prefs.look); localStorage.setItem('mh.rpm', prefs.rpm);
+  $('setlook').look.value = prefs.look;
+  panelEl('cluster').dataset.rpm = rpmSel.value = prefs.rpm;
+  requestAnimationFrame(() => { drawCharts(); drawMap(); drawPower(); });
 }
+rpmSel.onchange = () => { prefs.rpm = rpmSel.value; applyPrefs(); save(); };
+$('setlook').onchange = () => { prefs.look = $('setlook').look.value; applyPrefs(); save(); };   // applies at once
+applyPrefs();
 
 const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 // pack panels upward (no holes); `fixed` keeps its spot while being dragged and the rest flows around it
@@ -1365,13 +1377,6 @@ function fillSettings(st) {
     `In the game on the other PC: Telemetry Target Address <code>${esc(addr || 'this PC\'s address')}</code>, Telemetry Port ${port}. ` +
     `This PC's firewall must let UDP port ${st.port} in (Windows asks the first time).`;
 }
-$('setlook').look.value = document.documentElement.classList.contains('strip') ? 'strip' : 'classic';
-$('setlook').onchange = () => {   // applies at once; this browser (or the app's window) remembers it
-  const strip = $('setlook').look.value === 'strip';
-  document.documentElement.classList.toggle('strip', strip);
-  localStorage.setItem('mh.theme', strip ? 'strip' : 'classic');
-  requestAnimationFrame(() => { drawCharts(); drawMap(); drawPower(); });
-};
 for (const b of document.querySelectorAll('#setfiles button')) b.onclick = () =>
   post('/api/app', {do: 'folder', sub: b.dataset.sub}).then(flash).catch(() => flash({ok: false, message: 'MotorHub is not answering.'}));
 $('bindip').onfocus = $('bindip').oninput = () => { $('setform').bind.value = 'custom'; };
@@ -1387,7 +1392,7 @@ $('setform').onsubmit = async e => {
 };
 
 let saveT;
-const layoutDoc = () => JSON.stringify({version: 1, current: cur, pages});
+const layoutDoc = () => JSON.stringify({version: 1, current: cur, pages, look: prefs.look, rpm: prefs.rpm});
 function save() {   // layouts.json sits next to the program, so it survives browser changes and moves with the app folder
   if (VIEW) return;   // the overlay only shows a dashboard, it never changes them
   clearTimeout(saveT);
@@ -1402,6 +1407,9 @@ fetch('/api/layouts').then(r => r.json()).then(d => {
     for (const def of DEFAULT_PAGES()) if (!pages.some(p => p.id === def.id)) pages.push(def);   // built-ins always exist
     cur = [VIEW, d.current].find(id => pages.some(p => p.id === id)) || pages[0].id;
   }
+  if (['strip', 'classic'].includes(d.look)) prefs.look = d.look;   // older layouts.json: this browser's choice stays
+  if (['lights', 'bar'].includes(d.rpm)) prefs.rpm = d.rpm;
+  applyPrefs();
 }).catch(() => {}).finally(render);
 
 window.addEventListener('resize', () => { drawCharts(); drawMap(); drawPower(); });

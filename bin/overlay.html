@@ -10,13 +10,12 @@
 html{font-size:min(calc(100vh / 7), calc(100vw / 62));background:transparent;color-scheme:dark}
 body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:transparent;color:var(--txt);font:1rem/1.1 system-ui,Segoe UI,Roboto,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
 /* the band: only as big as what it shows, dark in the middle, fading out to both ends; the rest of the window is clear */
-#hud{display:flex;align-items:center;justify-content:center;gap:2.2rem;padding:.3rem 3rem .35rem;
+#hud{display:flex;align-items:center;justify-content:center;gap:1.4rem;padding:.3rem 3rem .35rem;
   background:linear-gradient(90deg,transparent,rgba(6,9,16,.62) 3rem,rgba(6,9,16,.72) 50%,rgba(6,9,16,.62) calc(100% - 3rem),transparent);
   border-top:1px solid;border-image:linear-gradient(90deg,transparent,rgba(255,255,255,.28) 20%,rgba(255,255,255,.28) 80%,transparent) 1;
   text-shadow:0 0 .3rem rgba(0,0,0,.6)}
-.grp:not([hidden]){display:contents}
-#hud{gap:1.4rem}
-.it.off{display:none!important}   /* a piece switched off in the Pieces list */
+.it.off,#hud.wait .it,#hud.wait #none,#hud:not(.wait) #wait,#none[hidden]{display:none!important}   /* off in the Pieces list, or no game yet */
+#none{font:600 .5rem system-ui,sans-serif;color:var(--dim)}
 /* tires: four rounded blocks laid out like the car, colour = temperature, number = tread left */
 #tires{display:grid;grid-template-columns:repeat(2,1.05rem);column-gap:1.2rem;row-gap:.35rem;position:relative}
 #tires::before{content:'';position:absolute;left:50%;top:15%;bottom:15%;width:.5rem;transform:translateX(-50%);border:1px solid var(--off);border-radius:.25rem}
@@ -75,36 +74,39 @@ body.dash #hud{display:none}body.dash #dash{display:block}
 <body>
 <div id="bar"><label for="pick">Show</label><select id="pick" title="What the overlay shows: the HUD, or one of your dashboards"><option value="">HUD</option></select>
 <details id="pieces"><summary title="Choose what the HUD shows">Pieces</summary><div></div></details>
-<span id="how">Move and resize the window, then lock.</span><button id="lock">Lock</button><button id="reset" title="Put the overlay back to its first place and size, showing the HUD">Reset</button><button id="close">Close</button></div>
-<div id="hud">
+<span id="how">Move and resize the window, then lock. Ctrl+Shift+O locks and unlocks.</span><button id="lock">Lock</button><button id="reset" title="Put the overlay back to its first place and size, showing the HUD">Reset</button><button id="close">Close</button></div>
+<div id="hud" class="wait">
   <div id="wait">Waiting for the game&hellip;</div>
-  <div class="grp" id="left" hidden>
+  <div id="none" hidden>Nothing picked: unlock the overlay and open Pieces.</div>
     <div class="it" id="tires" title="Tires: colour is temperature, number is tread left"></div>
     <div class="arc it" id="fuelg"><svg viewBox="0 0 40 24"><path class="bg" d="M4 22a16 16 0 0 1 32 0" pathLength="100"/><path class="val" d="M4 22a16 16 0 0 1 32 0" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><em id="fuel">-</em><small>FUEL L</small></div>
     <div class="lamps it" id="lampsL"><span id="labs">ABS</span><span id="ltc">TC</span><span id="lhb" class="red">P</span><span id="llim">LIM</span></div>
-  </div>
-  <div class="grp" id="center" hidden><div class="it" id="mid">
+  <div class="it" id="mid">
     <div id="rev"><i></i></div>
     <div id="sg"><div id="spd">0</div><div id="sep"></div><div id="gear">N</div></div>
     <div id="units"><span>km/h</span><span id="rpm">0 rpm</span></div>
-  </div></div>
-  <div class="grp" id="right" hidden>
+  </div>
     <div class="it" id="laps"><span>LAP</span><b id="cur">-</b><span>LAST</span><b id="last">-</b><span>BEST</span><b id="best" class="best">-</b></div>
     <div class="lamps it" id="lampsR"><span id="lhot" class="red">HOT</span><span id="lshift">SHIFT</span></div>
     <div class="arc it" id="boostg"><svg viewBox="0 0 40 24"><path class="bg" d="M4 22a16 16 0 0 1 32 0" pathLength="100"/><path class="val" d="M4 22a16 16 0 0 1 32 0" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><em id="boost">-</em><small>BOOST BAR</small></div>
-  </div>
 </div>
 <iframe id="dash" title="Dashboard" allowtransparency="true"></iframe>
 <script>
 const $ = id => document.getElementById(id);
 const lap = s => s == null || s <= 0 ? '-' : `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
-const tireCol = c => c < 50 ? '#3d8bff' : c < 95 ? 'rgba(242,245,251,.85)' : c < 115 ? '#ffb020' : '#ff4545';
+// tire colour: the same scale as the dashboard's tires (blue cold, grey normal, amber warm, red hot; 40 to 130 °C)
+const RAMP = [[0, 61, 139, 255], [0.4, 201, 211, 227], [0.7, 255, 176, 32], [1, 255, 69, 69]];
+function tireCol(t) {
+  const f = Math.max(0, Math.min(1, (t - 40) / 90)), j = Math.max(1, RAMP.findIndex(r => r[0] >= f)), a = RAMP[j - 1], b = RAMP[j];
+  const m = (f - a[0]) / (b[0] - a[0]);
+  return `rgb(${[1, 2, 3].map(i => Math.round(a[i] + (b[i] - a[i]) * m)).join(',')})`;
+}
 const arc = (id, f) => $(id).querySelector('.val').style.strokeDashoffset = 100 - 100 * Math.max(0, Math.min(1, f || 0));
 const lamp = (id, on) => $(id).classList.toggle('on', !!on);
 
 function render(snap) {
   const live = snap && !snap.error;
-  $('wait').hidden = !!live; for (const id of ['left', 'center', 'right']) $(id).hidden = !live;
+  $('hud').classList.toggle('wait', !live);
   if (!live) return;
   const f = snap.max_rpm ? snap.rpm / snap.max_rpm : 0, g = snap.gear;
   $('rev').firstElementChild.style.width = Math.min(100, f * 100) + '%';
@@ -154,19 +156,21 @@ const ITEMS = [['tires', 'Tires'], ['fuelg', 'Fuel'], ['lampsL', 'ABS, TC, P, LI
                ['laps', 'Lap times'], ['lampsR', 'Hot, shift'], ['boostg', 'Boost']];
 $('pieces').lastElementChild.innerHTML = ITEMS.map(([id, name]) => `<label><input type="checkbox" value="${id}" checked>${name}</label>`).join('');
 const boxes = [...$('pieces').querySelectorAll('input')];
-let hiddenNow = '[]';
+let hiddenNow = '[]', sending = Promise.resolve(), queued = 0;   // Pieces saves go one at a time, in click order
 function hidePieces(off) {
   hiddenNow = JSON.stringify(off);
   for (const b of boxes) { b.checked = !off.includes(b.value); $(b.value).classList.toggle('off', !b.checked); }
+  $('none').hidden = boxes.some(b => b.checked);
 }
 for (const b of boxes) b.onchange = () => {
   const off = boxes.filter(x => !x.checked).map(x => x.value);
-  hidePieces(off); act('hide', {hide: off});
+  hidePieces(off); queued++;
+  sending = sending.then(() => act('hide', {hide: off})).catch(() => {}).then(() => queued--);
 };
 async function mode() {   // locked or not, what to show and which pieces, from the app
   try {
     const o = (await (await fetch('/api/app')).json()).overlay || {};
-    if (JSON.stringify(o.hide || []) !== hiddenNow) hidePieces(o.hide || []);
+    if (!queued && JSON.stringify(o.hide || []) !== hiddenNow) hidePieces(o.hide || []);   // not while a click is being saved
     if (o.locked) $('pieces').open = false;
     if (!o.locked && !document.body.classList.contains('unlocked')) pages();   // just unlocked: dashboards may have changed
     document.body.classList.toggle('unlocked', !o.locked);
