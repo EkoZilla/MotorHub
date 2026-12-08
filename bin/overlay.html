@@ -99,9 +99,9 @@ body.dash #hud{display:none}body.dash #dash{display:block}
 <script>
 const $ = id => document.getElementById(id);
 const lap = s => s == null || s <= 0 ? '-' : `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
-// tires: blue cold, light blue cool, yellow medium, orange warm, red hot, blended smoothly (40 to 130 °C); off-road (grass, dirt,
+// tires: light blue cold, blue cool, yellow medium, orange warm, red hot, blended smoothly (40 to 130 °C); off-road (grass, dirt,
 // sand, mud) mostly brown, still tinted by the heat. Same in dashboard.html and overlay.html
-const TIRE = [[0, 11, 123, 193], [0.25, 134, 187, 216], [0.5, 237, 196, 19], [0.75, 244, 120, 79], [1, 216, 96, 101]];
+const TIRE = [[0, 134, 187, 216], [0.25, 11, 123, 193], [0.5, 237, 196, 19], [0.75, 244, 120, 79], [1, 216, 96, 101]];
 const OFFROAD = [1, 2, 10, 11], BROWN = [110, 72, 38];
 function rampRGB(f, R) {
   const j = Math.max(1, R.findIndex(r => r[0] >= f)), a = R[j - 1], b = R[j], m = (f - a[0]) / (b[0] - a[0]);
