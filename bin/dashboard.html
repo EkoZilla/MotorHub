@@ -109,6 +109,12 @@ body.settings .pagebar,body.settings #grid,body.settings #empty{display:none}
 .opt.off{opacity:.5;cursor:default}
 .setrow{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin-top:.8rem}
 #setmsg.ok{color:var(--ok)}#setmsg.bad{color:var(--bad)}
+.setnote.bad{background:rgba(255,69,69,.08);border-color:rgba(255,69,69,.45);margin:0 0 .8rem}
+.setnote ol{margin:.4rem 0 0;padding-left:1.3rem}.setnote li{margin:.3rem 0}
+.setnote code.cmd{display:block;margin-top:.2rem;user-select:all}
+#setlive{margin-top:.8rem;padding-left:1rem;border-left:3px solid var(--dim);color:var(--dim)}
+#setlive.ok{border-color:var(--ok);color:var(--ok)}#setlive.warn{border-color:var(--warn);color:var(--warn)}#setlive.bad{border-color:var(--bad);color:var(--bad)}
+#setmsg.warn{color:var(--warn)}
 .setnote{margin-top:1rem;padding:.7rem .9rem;border-radius:6px;background:rgba(61,139,255,.07);border:1px solid rgba(61,139,255,.3);color:#c3cfe6}
 .setnote code,.set code{font-family:var(--mono);color:var(--txt)}
 #setfiles,#setlook{margin-top:1rem;border-left-color:var(--spd)}
@@ -360,7 +366,7 @@ html.strip #setfiles{border-left-color:var(--quiet)}
 html.strip .opt{background:none;border-color:var(--line)}
 html.strip .opt:has(input:checked){border-color:var(--txt);background:rgba(255,255,255,.05)}
 html.strip .opt input[type=radio]{accent-color:var(--txt)}
-html.strip .setnote{background:rgba(255,255,255,.04);border-color:var(--line)}
+html.strip .setnote:not(.bad){background:rgba(255,255,255,.04);border-color:var(--line)}
 html.strip .menu,html.strip #upddlg{background:#0b0f18;border-color:rgba(255,255,255,.12)}
 html.strip :focus-visible{outline-color:var(--txt)}
 @media(prefers-reduced-motion:reduce){.lamp.blink.on,.shift.flash .led{animation:none}#side,#collapse svg{transition:none}}
@@ -377,6 +383,7 @@ html.strip :focus-visible{outline-color:var(--txt)}
   <button id="recbtn" class="rec" title="Save the live telemetry to disk for later analysis">● Record</button>
   <span class="pill" id="recinfo" hidden></span>
   <button class="pill upd" id="updbtn" hidden></button>
+  <button class="pill upd" id="bindpill" title="Open Settings" hidden>Game data: saved address not used</button>
   <span class="pill" id="appmsg" hidden></span>
   <span class="dim" id="err"></span>
   <a class="tb ghost" id="guidebtn" href="https://github.com/EkoZilla/MotorHub/blob/main/docs/GUIDE.md" target="_blank" rel="noopener"
@@ -424,6 +431,7 @@ html.strip :focus-visible{outline-color:var(--txt)}
     <p class="dim" id="setver"></p>
     <form class="set" id="setform">
       <h3>Receive game data on</h3>
+      <div class="setnote bad" id="setwarn" role="alert" hidden></div>
       <p>Where MotorHub listens for Motor Town's telemetry (UDP port <span id="setport">33330</span>). The change works right away and is kept for the next start.</p>
       <label class="opt"><input type="radio" name="bind" value="127.0.0.1"><b>This PC only (localhost)</b>
         <small>The game runs on this PC. Nothing from the network gets in.</small></label>
@@ -434,6 +442,7 @@ html.strip :focus-visible{outline-color:var(--txt)}
         <br><input type="text" id="bindip" placeholder="192.168.1.20" maxlength="15" aria-label="Address of the game PC" spellcheck="false"></small></label>
       <div class="setrow"><button class="tb" id="setsave">Save</button><span id="setmsg" role="status"></span></div>
       <div class="setnote" id="sethint"></div>
+      <div id="setlive" role="status" aria-live="polite">Checking&hellip;</div>
     </form>
     <form class="set" id="setlook">
       <h3>Look</h3>
@@ -1291,6 +1300,7 @@ const appInfo = () => fetch('/api/app').then(r => r.json()).then(d => {
   $('ver').textContent = ver;
   $('setver').textContent = d.version === 'dev' ? "You're running MotorHub from source (dev): no update check." :
     `You're running MotorHub ${ver}.` + (d.update ? ` ${d.update.version} is out.` : '');
+  $('bindpill').hidden = !d.settings?.warning;
   if (d.updated && d.checked) showRel('updated', d.updated);   // first start after an update: what came with it, once
   if (d.update) {
     const u = $('updbtn'); u.hidden = false; u.textContent = `MotorHub ${d.update.version} is out (you have ${d.version})`;
@@ -1358,11 +1368,32 @@ function flash(msg) {   // short message in the header: App menu, export, import
 }
 
 // Settings page: where the game's data is received (POST /api/app do=listen)
+let liveT;
 function showSettings(on) {
   if (on && editing) $('editbtn').click();
   document.body.classList.toggle('settings', on); $('settings').hidden = !on; $('setnav').classList.toggle('on', on);
   for (const b of $('pages').querySelectorAll('.navi')) b.classList.toggle('on', !on && b.dataset.id === cur);
-  if (on) { closeMenu(); $('setmsg').textContent = ''; fetch('/api/app').then(r => r.json()).then(d => fillSettings(d.settings)).catch(() => {}); }
+  clearInterval(liveT);
+  if (!on) return;
+  closeMenu();
+  if ($('setmsg').className !== 'bad') $('setmsg').textContent = '';   // an error stays until something is changed
+  fetch('/api/app').then(r => r.json()).then(d => fillSettings(d.settings)).catch(() => {});
+  liveT = setInterval(() => fetch('/api/app').then(r => r.json()).then(d => d.settings && liveStatus(d.settings))
+    .catch(() => liveStatus(null)), 1000);
+}
+$('bindpill').onclick = () => showSettings(true);
+// one line on what is arriving right now, so a setup can be checked without leaving Settings
+function liveStatus(st) {
+  const el = $('setlive'), x = st && st.rx, say = (cls, html) => { el.className = cls; el.innerHTML = html; };
+  if (!x) return say('bad', 'MotorHub is not answering.');
+  const fresh = x.age != null && x.age < 2, local = st.bind.startsWith('127.');
+  if (fresh) return say('ok', `Receiving from <code>${esc(x.from || '?')}</code>: ${x.ok} packets so far.`);
+  if (x.ignored) return say('warn', `Data arrives from <code>${esc(x.ignored_from)}</code>, but only <code>${esc(st.only)}</code> is let in. ` +
+    `Type <code>${esc(x.ignored_from)}</code> above if that's the game PC, or pick Any network.`);
+  if (x.bad && !x.ok) return say('bad', `Packets arrive but can't be read: ${esc(x.error || 'unknown format')}. Is the game up to date?`);
+  if (x.ok) return say('', `Nothing for ${Math.round(x.age)} s. The last data came from <code>${esc(x.from || '?')}</code>. Is the game running, and not paused in a menu?`);
+  say('', 'Nothing received yet. Drive in the game: data shows here within a second. ' +
+    (local ? 'Still nothing? Check the address and port in the game.' : 'Still nothing? Check the address and port in the game, then the firewall.'));
 }
 function fillSettings(st) {
   if (!st) return;
@@ -1372,14 +1403,28 @@ function fillSettings(st) {
   for (const o of f.querySelectorAll('.opt')) o.classList.toggle('off', st.env);
   const port = `<code>${st.port}</code>`, addr = st.lan_ip;
   $('setfolder').textContent = st.folder;
+  $('setwarn').hidden = !st.warning; $('setwarn').textContent = st.warning || '';
+  const fw = st.os === 'windows' ? `Windows asks the first time data comes in: allow MotorHub on <b>Private networks</b>. Missed it? ` +
+      `Windows Security &gt; Firewall &gt; Allow an app through the firewall, then tick MotorHub.` :
+    `On Linux, if a firewall runs, open the port. Fedora and others with firewalld:` +
+      `<code class="cmd">sudo firewall-cmd --permanent --add-port=${st.port}/udp &amp;&amp; sudo firewall-cmd --reload</code>` +
+      `Ubuntu and others with ufw: <code class="cmd">sudo ufw allow ${st.port}/udp</code>`;
   $('sethint').innerHTML = st.env ? `MotorHub was started with <code>MT_BIND=${esc(st.bind)}</code>, which decides this setting.` :
-    mode === '127.0.0.1' ? `In the game: Telemetry Target Address <code>127.0.0.1</code>, Telemetry Port ${port}.` :
-    `In the game on the other PC: Telemetry Target Address <code>${esc(addr || 'this PC\'s address')}</code>, Telemetry Port ${port}. ` +
-    `This PC's firewall must let UDP port ${st.port} in (Windows asks the first time).`;
+    mode === '127.0.0.1' ? `<b>Setup</b><ol><li>In the game's telemetry settings: Telemetry Target Address <code>127.0.0.1</code>, Telemetry Port ${port}.</li>` +
+      `<li>Drive. The line below turns green when data comes in.</li></ol>` :
+    !addr ? `This PC isn't connected to a network right now, so another PC can't reach it. Connect it, then come back here.` :
+    `<b>Setup</b><ol><li>In the game's telemetry settings on the other PC: Telemetry Target Address <code>${esc(addr)}</code> ` +
+      `<button type="button" class="tb ghost" id="copyip">Copy</button>, Telemetry Port ${port}.</li>` +
+      (mode === 'custom' ? `<li>Above, type the address of the PC running the game (in its network settings) and press Save.</li>` : '') +
+      `<li>${fw}</li><li>Drive. The line below turns green when data comes in.</li></ol>`;
+  if ($('copyip')) $('copyip').onclick = () => navigator.clipboard.writeText(addr)
+    .then(() => { $('copyip').textContent = 'Copied'; }, () => { $('copyip').textContent = 'Select and copy it'; });
+  liveStatus(st);
 }
 for (const b of document.querySelectorAll('#setfiles button')) b.onclick = () =>
   post('/api/app', {do: 'folder', sub: b.dataset.sub}).then(flash).catch(() => flash({ok: false, message: 'MotorHub is not answering.'}));
 $('bindip').onfocus = $('bindip').oninput = () => { $('setform').bind.value = 'custom'; };
+$('setform').addEventListener('input', () => { $('setmsg').textContent = ''; $('setmsg').className = ''; });   // a new pick: the old message is out of date
 $('setform').onsubmit = async e => {
   e.preventDefault();
   const f = $('setform'), bind = f.bind.value === 'custom' ? $('bindip').value : f.bind.value, m = $('setmsg');
@@ -1387,8 +1432,8 @@ $('setform').onsubmit = async e => {
   try {
     r = await (await fetch('/api/app', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({do: 'listen', bind})})).json();
   } catch (err) { r = {ok: false, message: 'MotorHub is not answering.'}; }
-  m.textContent = r.message || r.error; m.className = r.ok ? 'ok' : 'bad';
-  if (r.settings) fillSettings(r.settings);
+  m.textContent = r.message || r.error; m.className = !r.ok ? 'bad' : r.warn ? 'warn' : 'ok';
+  if (r.settings) { fillSettings(r.settings); $('bindpill').hidden = !r.settings.warning; }
 };
 
 let saveT;

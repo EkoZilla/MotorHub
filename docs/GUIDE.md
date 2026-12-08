@@ -5,9 +5,15 @@ Everything beyond the quick setup in the [README](../README.md).
 ## Game on another PC
 - On the MotorHub PC, open **App > Settings** and set **Receive game data on** to **Any network**,
   or to **Only from one game PC** with that PC's address, then **Save**. It works right away and is
-  kept for next time. The page then shows the address to type into the game.
+  kept for next time. The page then shows numbered setup steps: the address to type into the game
+  (with a **Copy** button) and how to open the firewall on Windows or Linux.
 - In the game, set **Telemetry Target Address** to that address (for example `192.168.1.20`).
 - Allow UDP port 33330 through the MotorHub PC's firewall (Windows asks the first time).
+- The line under the steps shows live what arrives: green when data comes in and from where, or why
+  nothing shows. For example, data from another address than the game PC you typed is ignored, and
+  it tells you that address.
+- If the saved address can't be used at start (that network is gone, say), MotorHub receives from
+  this PC only. Settings and the header then say so until you pick again and press **Save**.
 - The dashboard itself is still only shown on the MotorHub PC.
 - To use another port, change it in the game and start MotorHub with `MT_PORT=<port>`. Both must match.
 

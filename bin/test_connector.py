@@ -206,10 +206,16 @@ def test_listen_setting():
     assert hit() and st.receiver.bind == "127.0.0.1"
     r = app.listen("203.0.113.7")                # the game PC: any network, only that sender
     assert r["ok"] and st.receiver.bind == "0.0.0.0" and app.load_settings() == {"bind": "0.0.0.0", "only": "203.0.113.7"}, r
-    assert not hit()                              # from 127.0.0.1: ignored
+    assert not hit()                              # from 127.0.0.1: ignored, and Settings' live status says by whom
+    rx = app.settings_info()["rx"]
+    assert rx["ignored"] >= 1 and rx["ignored_from"] == "127.0.0.1", rx
+    assert not app.listen("224.0.0.1")["ok"] and not app.listen("255.255.255.255")["ok"]   # not a PC's address
+    app.bind_warning = "saved address failed at start"
     r = app.listen("0.0.0.0")
     assert r["ok"] and r["settings"]["only"] is None and app.load_settings() == {"bind": "0.0.0.0", "only": None}, r
+    assert app.bind_warning is None and r["settings"]["rx"]["ignored"] == 0   # a new pick: old warning and count gone
     assert hit() and st.receiver.is_alive()       # same receiver thread, new socket
+    assert app.settings_info()["rx"]["from"] == "127.0.0.1"
     assert app.listen("localhost")["ok"] and app.load_settings()["bind"] == "127.0.0.1" and hit()
     print("listen setting ok")
 

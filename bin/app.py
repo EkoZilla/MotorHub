@@ -39,6 +39,7 @@ HOTKEY = "Ctrl+Shift+O"    # locks and unlocks the overlay, also while the game 
 REPO = "EkoZilla/MotorHub"
 GUIDE = f"https://github.com/{REPO}/blob/main/docs/GUIDE.md"
 save_main = None             # Windows: saves the main window's size; Quit runs it, as it closes no window
+bind_warning = None          # the saved "Receive game data on" address failed at start; shown in Settings until a new pick
 store = sim = claude = None   # sim and claude: processes started from the dashboard, stopped when the app closes
 URL = f"http://localhost:{os.environ.get('MT_DASH_PORT', '8765')}"
 HUD = "MotorHub HUD"       # the overlay window's title (Windows finds it by this)
@@ -88,8 +89,13 @@ def lan_ip():
 
 def settings_info():
     r = store and store.receiver
-    return r and {"bind": r.bind, "only": r.only, "port": r.port, "lan_ip": lan_ip(), "env": bool(os.environ.get("MT_BIND")),
-                  "folder": dashboard.tilde(recording.data_dir())}
+    if not r:
+        return None
+    st = store.status()
+    return {"bind": r.bind, "only": r.only, "port": r.port, "lan_ip": lan_ip(), "env": bool(os.environ.get("MT_BIND")),
+            "folder": dashboard.tilde(recording.data_dir()), "os": "windows" if WIN else sys.platform, "warning": bind_warning,
+            "rx": {"ok": st["packets_ok"], "bad": st["packets_rejected"], "error": st["last_error"],
+                   "age": st["seconds_since_last_packet"], "from": r.last_from, "ignored": r.ignored, "ignored_from": r.ignored_from}}
 
 
 def listen(bind):
@@ -103,9 +109,17 @@ def listen(bind):
         return {"ok": False, "message": f"{bind[:40]!r} is not an IPv4 address like 127.0.0.1 or 192.168.1.20."}
     if os.environ.get("MT_BIND"):
         return {"ok": False, "message": "MT_BIND is set when MotorHub was started, so it decides the address."}
-    only = None
+    global bind_warning
+    only, note = None, ""
     if not (bind.startswith("127.") or bind == "0.0.0.0"):
+        a = ipaddress.IPv4Address(bind)
+        if a.is_multicast or a.is_reserved or a.is_unspecified:
+            return {"ok": False, "message": f"{bind} can't be a PC's address. Look it up in the game PC's network settings."}
         only, bind = bind, "0.0.0.0"
+        if only == lan_ip():
+            note = " That's this PC's own address: for a game on this PC, This PC only is simpler."
+        elif not a.is_private:
+            note = f" {only} isn't a home network address: check it in the game PC's network settings."
     with _settings_lock:
         try:
             store.receiver.rebind(bind)
@@ -113,9 +127,11 @@ def listen(bind):
             why = "that isn't an address of this PC" if e.errno == errno.EADDRNOTAVAIL else e.strerror or str(e)
             return {"ok": False, "message": f"Can't receive on {bind}: {why}. Still on {store.receiver.bind}."}
         store.receiver.only = only
+        store.receiver.ignored, store.receiver.ignored_from = 0, None
         save_settings(bind=bind, only=only)
+        bind_warning = None
     where = f"only from {only}" if only else "this PC only" if bind.startswith("127.") else "any network"
-    return {"ok": True, "message": f"Receiving game data {where}.", "settings": settings_info()}
+    return {"ok": True, "warn": bool(note), "message": f"Receiving game data {where}.{note}", "settings": settings_info()}
 
 
 def newer(tag, cur):
@@ -656,7 +672,7 @@ def webview_window(url):
 
 
 def main():
-    global store
+    global store, bind_warning
     if WIN and getattr(sys, "frozen", False):
         k = ctypes.windll.kernel32    # double-clicked: drop the empty console window, keep it when started from a terminal
         if k.GetConsoleProcessList((ctypes.c_uint * 2)(), 2) == 1:
@@ -668,10 +684,12 @@ def main():
             store = S.from_env(saved)
             if not os.environ.get("MT_BIND") and isinstance(conf.get("only"), str):
                 store.receiver.only = conf["only"]
-        except OSError:
+        except OSError as e:
             if not saved or saved == "127.0.0.1":
                 raise
             S.log(f"can't receive on the saved address {saved}, using 127.0.0.1")   # e.g. that network is gone
+            bind_warning = (f"MotorHub couldn't receive on the saved address {saved} ({e.strerror or e}), so it receives "
+                            "from this PC only for now. Check the address, then press Save.")
             store = S.from_env()
     except OSError as e:          # UDP port taken: MotorHub is already running, show that one
         S.log("telemetry port busy, opening the running MotorHub:", e)
