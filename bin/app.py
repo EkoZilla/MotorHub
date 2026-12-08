@@ -41,6 +41,7 @@ URL = f"http://localhost:{os.environ.get('MT_DASH_PORT', '8765')}"
 HUD = "MotorHub HUD"       # the overlay window's title (Windows finds it by this)
 hud = None                 # the overlay: Linux its own process (--overlay), Windows a pywebview window
 hud_open = hud_locked = False
+hud_reset = 0              # counts Reset presses, so the Linux HUD process sees each one
 
 
 update = None              # newer release on GitHub: {"version", "url", "notes"}, found at start
@@ -204,12 +205,18 @@ def cleanup():
 
 def hud_state():
     up = hud_open and (hud is not None if WIN else running(hud))
-    return {"open": up, "locked": up and hud_locked, "page": load_settings().get("overlay_page") or ""}
+    return {"open": up, "locked": up and hud_locked, "page": load_settings().get("overlay_page") or "", "reset": hud_reset}
+
+
+def hud_default(x, y, w, h):
+    """First place of the HUD on a screen at x, y of w x h: a strip the screen's width, just above its bottom."""
+    hh = max(90, h // 9)
+    return {"x": x, "y": y + h - hh - h // 30, "w": w, "h": hh}
 
 
 def overlay(cmd, body=None):
     """The HUD over the game. App menu: open it (movable) or unlock it; its own buttons: lock (clicks go through) or close."""
-    global hud, hud_open, hud_locked
+    global hud, hud_open, hud_locked, hud_reset
     up = hud_state()["open"]
     if cmd == "close":
         hud_open = False
@@ -220,6 +227,12 @@ def overlay(cmd, body=None):
         page = str((body or {}).get("page") or "")[:80]
         save_settings(overlay_page=page)
         return {"ok": True}
+    if cmd == "reset":     # first place and size, the HUD shown
+        save_settings(overlay=None, overlay_page="")
+        hud_reset += 1
+        if WIN and up:
+            win_hud(hud_locked, keep=False)
+        return {"ok": True, "message": "Overlay reset."}
     if cmd == "lock":
         if not up:
             return {"ok": False, "message": "The overlay is not open."}
@@ -239,22 +252,26 @@ def overlay(cmd, body=None):
                                    "The game must run windowed or borderless, not fullscreen."}
 
 
-def win_hud(locked):
+def win_hud(locked, keep=True):
     """Windows: replace the HUD window. Unlocked a normal window to move and size; locked frameless, transparent,
     on top and click-through at the same place. None: close it. Position and size are kept in settings.json."""
     global hud
     import webview
     if hud:
         old, hud = hud, None
-        save_settings(overlay={"x": old.x, "y": old.y, "w": old.width, "h": old.height})
+        if keep:
+            win_save(old)
         old.destroy()
     if locked is None:
         return
-    g = load_settings().get("overlay") or {}
-    w = webview.create_window(HUD, URL + "/overlay", width=g.get("w", 540), height=g.get("h", 200), x=g.get("x"), y=g.get("y"),
+    u = ctypes.windll.user32
+    g = load_settings().get("overlay") or hud_default(0, 0, u.GetSystemMetrics(0), u.GetSystemMetrics(1))   # main screen
+    w = webview.create_window(HUD, URL + "/overlay", width=g["w"], height=g["h"], x=g["x"], y=g["y"],
                               on_top=True, frameless=locked, transparent=locked, easy_drag=False, background_color="#05070d")
     if locked:
         w.events.shown += click_through
+    w.events.moved += lambda *a: hud is w and win_save(w)     # every move and resize is kept at once
+    w.events.resized += lambda *a: hud is w and win_save(w)
 
     def closed():   # closed with the window's own X while unlocked
         global hud, hud_open
@@ -262,6 +279,10 @@ def win_hud(locked):
             hud, hud_open = None, False
     w.events.closed += closed
     hud = w
+
+
+def win_save(w):
+    save_settings(overlay={"x": w.x, "y": w.y, "w": w.width, "h": w.height})
 
 
 def click_through():
@@ -327,6 +348,10 @@ class GdkRGBA(ctypes.Structure):
     _fields_ = [(c, ctypes.c_double) for c in "rgba"]
 
 
+class GdkRectangle(ctypes.Structure):
+    _fields_ = [(c, ctypes.c_int) for c in ("x", "y", "w", "h")]
+
+
 TICK = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)
 
 
@@ -341,7 +366,8 @@ def gtk_libs():
     if not gtk.gtk_init_check(None, None):
         return None
     for f in (gtk.gtk_window_new, wk.webkit_web_view_new, gtk.gtk_widget_get_screen, gtk.gdk_screen_get_rgba_visual,
-              gtk.cairo_region_create):
+              gtk.cairo_region_create, gtk.gdk_display_get_default, gtk.gdk_display_get_primary_monitor,
+              gtk.gdk_display_get_monitor):
         f.restype = ctypes.c_void_p
     return gtk, wk, gobj
 
@@ -371,12 +397,23 @@ def overlay_main():
     if not libs:
         sys.exit("The overlay needs GTK 3 and WebKitGTK 4.1.")
     gtk, wk, gobj = libs
-    g = load_settings().get("overlay") or {}
+    def first_place():   # along the bottom of the main screen
+        d = ctypes.c_void_p(gtk.gdk_display_get_default())
+        m = gtk.gdk_display_get_primary_monitor(d) or gtk.gdk_display_get_monitor(d, 0)
+        r = GdkRectangle()
+        gtk.gdk_monitor_get_geometry(ctypes.c_void_p(m), ctypes.byref(r))
+        return hud_default(r.x, r.y, r.w, r.h)
+
+    def place(g):
+        gtk.gtk_window_resize(win, int(g["w"]), int(g["h"]))
+        gtk.gtk_window_move(win, int(g["x"]), int(g["y"]))
+
     win = ctypes.c_void_p(gtk.gtk_window_new(0))
     gtk.gtk_window_set_title(win, HUD.encode())
-    gtk.gtk_window_set_default_size(win, int(g.get("w", 540)), int(g.get("h", 200)))
-    if "x" in g:
-        gtk.gtk_window_move(win, int(g["x"]), int(g["y"]))
+    gtk.gtk_window_set_gravity(win, 10)   # GDK_GRAVITY_STATIC: positions are the inside's, the same with or without a title bar
+    g = load_settings().get("overlay") or first_place()
+    gtk.gtk_window_set_default_size(win, int(g["w"]), int(g["h"]))
+    gtk.gtk_window_move(win, int(g["x"]), int(g["y"]))
     gtk.gtk_window_set_keep_above(win, 1)
     gtk.gtk_window_set_skip_taskbar_hint(win, 1)
     gtk.gtk_window_set_skip_pager_hint(win, 1)
@@ -390,13 +427,17 @@ def overlay_main():
     wk.webkit_web_view_load_uri(view, (URL + "/overlay").encode())
     gobj.g_signal_connect_data(win, b"destroy", ctypes.cast(gtk.gtk_main_quit, ctypes.c_void_p), None, None, 0)
     gtk.gtk_widget_show_all(win)
-    locked = [False]
+    locked, seen = [False], {"reset": None, "geo": None, "saved": dict(g), "again": None}
 
-    def save():
+    def geo():
         x, y, w, h = (ctypes.c_int() for _ in range(4))
         gtk.gtk_window_get_position(win, ctypes.byref(x), ctypes.byref(y))
         gtk.gtk_window_get_size(win, ctypes.byref(w), ctypes.byref(h))
-        save_settings(overlay={"x": x.value, "y": y.value, "w": w.value, "h": h.value})
+        return {"x": x.value, "y": y.value, "w": w.value, "h": h.value}
+
+    def save():
+        seen["saved"] = geo()
+        save_settings(overlay=seen["saved"])
 
     @TICK
     def tick(_):
@@ -409,6 +450,17 @@ def overlay_main():
             save()
             gtk.gtk_main_quit()
             return 0
+        if seen["again"]:    # once more: the window manager may have squeezed it while it was still at its old place
+            place(seen["again"])
+            seen["again"] = None
+        if seen["reset"] is not None and o.get("reset") != seen["reset"]:
+            seen["again"] = first_place()
+            place(seen["again"])
+        seen["reset"] = o.get("reset")
+        now = geo()      # moved or resized: kept once it holds still for one tick
+        if now == seen["geo"] and now != seen["saved"]:
+            save()
+        seen["geo"] = now
         if o.get("locked") != locked[0]:
             locked[0] = bool(o.get("locked"))
             if locked[0]:
