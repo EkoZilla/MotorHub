@@ -181,6 +181,12 @@ body.edit .rs{display:block;position:absolute;right:0;bottom:0;width:1.8rem;heig
 .led.on{background:var(--c);box-shadow:0 0 .7rem var(--c)}
 .shift.flash .led{background:var(--spd);box-shadow:0 0 .9rem var(--spd);animation:flash .3s steps(1) infinite}
 @keyframes flash{50%{background:#131b2b;box-shadow:none}}
+/* rpm as a bar, like the overlay HUD (Gauges > RPM: Bar) */
+.revbar{display:none;height:.45rem;margin:.5rem 1rem;background:rgba(255,255,255,.08);border-radius:.2rem;overflow:hidden}
+.revbar i{display:block;height:100%;width:0;background:var(--txt);transition:width .1s linear}
+.revbar.hi i{background:var(--rpm)}.revbar.shift i{background:var(--bad)}
+[data-rpm=bar] .shift{display:none}[data-rpm=bar] .revbar{display:block}
+.popt{flex:none;font:.75rem system-ui,sans-serif;padding:.05rem .3rem}
 .steer{position:relative;height:.45rem;margin:1rem 2.5rem .9rem;background:#131b2b;border-radius:99px}
 .steer::after{content:'';position:absolute;left:50%;top:-.25rem;bottom:-.25rem;width:1px;background:var(--dim)}
 #steerknob{position:absolute;top:50%;left:50%;width:3.2rem;height:.75rem;border-radius:99px;background:#fff;transform:translate(-50%,-50%);box-shadow:0 0 .7rem rgba(255,255,255,.6);transition:left .1s}
@@ -462,6 +468,7 @@ html.strip :focus-visible{outline-color:var(--txt)}
   </section>
   <section class="card" data-panel="cluster">
     <div class="shift" id="shift"></div>
+    <div class="revbar" id="revbar"><i></i></div>
     <div class="steer"><i id="steerknob"></i></div>
     <div class="big3">
       <div class="box"><div class="lab">Gear</div><div class="num" id="gear">N</div><div class="sub"><span id="shiftHint"></span></div></div>
@@ -604,6 +611,8 @@ function renderShift(f) {
   const lit = Math.round(clamp01((f - 0.55) / 0.4) * HALF);
   leds.forEach((el, i) => el.classList.toggle('on', (i < HALF ? i : LEDS - 1 - i) < lit));
   $('shift').classList.toggle('flash', f >= 0.97);
+  $('revbar').firstElementChild.style.width = clamp01(f) * 100 + '%';
+  $('revbar').classList.toggle('hi', f > .8); $('revbar').classList.toggle('shift', f >= .97);
 }
 
 /* ---------- live (10 Hz) ---------- */
@@ -1097,8 +1106,19 @@ for (const sec of document.querySelectorAll('#stash > section[data-panel]')) {
   sec.appendChild(pc);
   sec.insertAdjacentHTML('beforeend', '<i class="rs" title="Drag to resize"></i>');
   sec.querySelector('.px').onclick = () => { page().items = page().items.filter(i => i.p !== id); settle(page().items); render(); save(); };
-  sec.querySelector('.phead').addEventListener('pointerdown', e => { if (editing && !e.target.closest('.px')) drag(e, id, 'move'); });
+  sec.querySelector('.phead').addEventListener('pointerdown', e => { if (editing && !e.target.closest('.px,.popt')) drag(e, id, 'move'); });
   sec.querySelector('.rs').addEventListener('pointerdown', e => { if (editing) drag(e, id, 'size'); });
+}
+
+// Gauges: rpm as shift lights or as one bar; this browser (or the app's window) remembers the choice
+{
+  const g = panelEl('cluster'), sel = document.createElement('select');
+  sel.className = 'popt'; sel.title = 'How the rpm is shown'; sel.setAttribute('aria-label', 'How the rpm is shown');
+  sel.innerHTML = '<option value="lights">RPM: lights</option><option value="bar">RPM: bar</option>';
+  sel.value = localStorage.getItem('mh.rpm') === 'bar' ? 'bar' : 'lights';
+  g.dataset.rpm = sel.value;
+  sel.onchange = () => { g.dataset.rpm = sel.value; localStorage.setItem('mh.rpm', sel.value); };
+  g.querySelector('.phead').insertBefore(sel, g.querySelector('.phead .sz'));
 }
 
 const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;

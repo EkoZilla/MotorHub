@@ -43,6 +43,9 @@ The MotorHub window opens at 1716 x 900. Resize it and it opens at that size nex
 
 ## Look
 
+In the **Gauges** panel, the choice at its top right shows the rpm as **lights** (the shift lights) or as a **bar** like the overlay's.
+
+
 MotorHub opens in the **Strip** look: clean and light, in the style of the overlay HUD. App menu > **Settings** > **Look** switches to **Classic**, the original cockpit look, and back. It changes at once; your dashboards stay the same.
 
 ## Overlay over the game
@@ -52,8 +55,8 @@ App menu > **Overlay** opens a see-through HUD strip (speed, gear, rev bar, tire
 1. Run the game **windowed or borderless**. Nothing can be drawn over exclusive fullscreen.
 2. Move and resize the HUD by its title bar and edges, then press **Lock** on it. Locked, it has no frame and your clicks go through to the game.
 3. **Show** on the unlocked HUD picks what it shows: the HUD, or any dashboard. For the game, make a small dashboard with only the panels you want and pick it here.
-4. While it's unlocked, drag any piece of the HUD (tires, fuel, lamps, speed and gear, lap times, boost) to where you want it in the overlay window. Each piece keeps its spot.
-5. To move it again, press **Overlay** in the App menu. **Close** on the HUD closes it. Its place and size are saved as soon as you change them, so it opens in the same spot next time. **Reset** on the unlocked HUD puts it back along the bottom of the screen, showing the HUD with its pieces in one band (it asks first).
+4. **Pieces** on the unlocked HUD chooses what it shows: tires, fuel, the ABS/TC/P/LIM lamps, speed and gear, lap times, the hot and shift lamps, boost. The band closes up around what's left.
+5. To move it again, press **Overlay** in the App menu. **Close** on the HUD closes it. Its place and size are saved as soon as you change them, so it opens in the same spot next time. **Reset** on the unlocked HUD puts it back along the bottom of the screen, showing the HUD with all its pieces (it asks first).
 
 On Linux the HUD runs as an X11 window (XWayland on a Wayland desktop), the same as the game under Proton, so it can stay above it.
 

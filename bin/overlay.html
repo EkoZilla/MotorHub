@@ -16,16 +16,7 @@ body{margin:0;height:100vh;display:flex;align-items:center;justify-content:cente
   text-shadow:0 0 .3rem rgba(0,0,0,.6)}
 .grp:not([hidden]){display:contents}
 #hud{gap:1.4rem}
-/* moved pieces: each one where you put it (parts of the window); one band stays behind all of them */
-body.free{display:block}
-body.free #hud{position:absolute;inset:0;display:block;padding:0;background:none;border:0}
-body.free #hud .it{position:absolute}
-#band{display:none;position:absolute;pointer-events:none;background:linear-gradient(90deg,transparent,rgba(6,9,16,.62) 3rem,rgba(6,9,16,.72) 50%,rgba(6,9,16,.62) calc(100% - 3rem),transparent);
-  border-top:1px solid;border-image:linear-gradient(90deg,transparent,rgba(255,255,255,.28) 20%,rgba(255,255,255,.28) 80%,transparent) 1}
-body.free #band{display:block}
-body.free #wait{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
-body.unlocked .it{cursor:move;touch-action:none}
-body.unlocked .it:hover{outline:1px dashed var(--cy);outline-offset:.2rem}
+.it.off{display:none!important}   /* a piece switched off in the Pieces list */
 /* tires: four rounded blocks laid out like the car, colour = temperature, number = tread left */
 #tires{display:grid;grid-template-columns:repeat(2,1.05rem);column-gap:1.2rem;row-gap:.35rem;position:relative}
 #tires::before{content:'';position:absolute;left:50%;top:15%;bottom:15%;width:.5rem;transform:translateX(-50%);border:1px solid var(--off);border-radius:.25rem}
@@ -68,6 +59,13 @@ body.unlocked{outline:2px dashed var(--cy);outline-offset:-2px}
 #bar button,#bar select{font:700 .4rem system-ui,sans-serif;padding:.08rem .4rem;border-radius:.15rem;border:1px solid var(--cy);background:rgba(5,7,13,.85);color:var(--cy);cursor:pointer}
 #bar select{color:var(--txt);border-color:rgba(255,255,255,.3)}
 #bar button:focus-visible,#bar select:focus-visible{outline:2px solid var(--txt)}
+#pieces{position:relative}
+#pieces summary{list-style:none;font:700 .4rem system-ui,sans-serif;padding:.08rem .4rem;border-radius:.15rem;border:1px solid var(--cy);color:var(--cy);cursor:pointer}
+#pieces summary::-webkit-details-marker{display:none}
+#pieces div{position:absolute;top:calc(100% + .2rem);left:0;display:grid;grid-template-columns:auto auto;gap:.12rem .6rem;padding:.25rem .4rem;white-space:nowrap;
+  background:rgba(5,7,13,.95);border:1px solid var(--cy);border-radius:.15rem}
+#pieces label{display:flex;align-items:center;gap:.2rem;color:var(--txt);cursor:pointer}
+#pieces input{width:.45rem;height:.45rem;margin:0;accent-color:var(--cy)}
 /* a dashboard instead of the HUD */
 #dash{display:none;position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent}
 body.dash #hud{display:none}body.dash #dash{display:block}
@@ -76,9 +74,9 @@ body.dash #hud{display:none}body.dash #dash{display:block}
 </head>
 <body>
 <div id="bar"><label for="pick">Show</label><select id="pick" title="What the overlay shows: the HUD, or one of your dashboards"><option value="">HUD</option></select>
-<span id="how">Drag the pieces, move and resize the window, then lock.</span><button id="lock">Lock</button><button id="reset" title="Put the overlay back to its first place and size, showing the HUD">Reset</button><button id="close">Close</button></div>
+<details id="pieces"><summary title="Choose what the HUD shows">Pieces</summary><div></div></details>
+<span id="how">Move and resize the window, then lock.</span><button id="lock">Lock</button><button id="reset" title="Put the overlay back to its first place and size, showing the HUD">Reset</button><button id="close">Close</button></div>
 <div id="hud">
-  <div id="band"></div>
   <div id="wait">Waiting for the game&hellip;</div>
   <div class="grp" id="left" hidden>
     <div class="it" id="tires" title="Tires: colour is temperature, number is tread left"></div>
@@ -106,10 +104,7 @@ const lamp = (id, on) => $(id).classList.toggle('on', !!on);
 
 function render(snap) {
   const live = snap && !snap.error;
-  if ($('wait').hidden !== !!live) {   // pieces shown or hidden: the band follows
-    $('wait').hidden = !!live; for (const id of ['left', 'center', 'right']) $(id).hidden = !live;
-    if (placed) place(placed);
-  }
+  $('wait').hidden = !!live; for (const id of ['left', 'center', 'right']) $(id).hidden = !live;
   if (!live) return;
   const f = snap.max_rpm ? snap.rpm / snap.max_rpm : 0, g = snap.gear;
   $('rev').firstElementChild.style.width = Math.min(100, f * 100) + '%';
@@ -154,65 +149,25 @@ async function pages() {   // the picker lists every dashboard, yours included
 const act = (cmd, extra) => fetch('/api/app', {method: 'POST', headers: {'Content-Type': 'application/json'},
   body: JSON.stringify({do: 'overlay', cmd, ...extra})}).then(mode);
 $('pick').onchange = () => act('page', {page: $('pick').value});
-// unlocked: drag any piece to where you want it; kept as parts of the window's width and height, so it scales with the window
-const ITEMS = ['tires', 'fuelg', 'lampsL', 'mid', 'laps', 'lampsR', 'boostg'];
-let placed = null, applied = 'null', dragging = false;
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-function place(pos) {   // null: all pieces in one band (the first look); else {piece: [x, y]}
-  placed = pos;
-  document.body.classList.toggle('free', !!pos);
-  for (const id of ITEMS) {
-    const p = pos && pos[id], st = $(id).style;
-    st.left = p ? p[0] * 100 + '%' : ''; st.top = p ? p[1] * 100 + '%' : '';
-  }
-  if (!pos) return;
-  let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;   // the band spans every shown piece, with room to fade out
-  for (const id of ITEMS) {
-    const q = $(id).getBoundingClientRect();
-    if (!q.width) continue;
-    l = Math.min(l, q.left); t = Math.min(t, q.top); r = Math.max(r, q.right); b = Math.max(b, q.bottom);
-  }
-  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize), st = $('band').style;
-  if (l === Infinity) { st.width = '0'; return; }
-  st.left = l - 3 * rem + 'px'; st.top = t - .35 * rem + 'px'; st.width = r - l + 6 * rem + 'px'; st.height = b - t + .7 * rem + 'px';
+// the Pieces list: what the HUD shows; switched-off pieces are kept in the app's settings
+const ITEMS = [['tires', 'Tires'], ['fuelg', 'Fuel'], ['lampsL', 'ABS, TC, P, LIM'], ['mid', 'Speed and gear'],
+               ['laps', 'Lap times'], ['lampsR', 'Hot, shift'], ['boostg', 'Boost']];
+$('pieces').lastElementChild.innerHTML = ITEMS.map(([id, name]) => `<label><input type="checkbox" value="${id}" checked>${name}</label>`).join('');
+const boxes = [...$('pieces').querySelectorAll('input')];
+let hiddenNow = '[]';
+function hidePieces(off) {
+  hiddenNow = JSON.stringify(off);
+  for (const b of boxes) { b.checked = !off.includes(b.value); $(b.value).classList.toggle('off', !b.checked); }
 }
-addEventListener('resize', () => place(placed));
-function freeze() {   // the first drag: every piece starts where the band had it
-  const pos = {};
-  for (const id of ITEMS) { const r = $(id).getBoundingClientRect(); pos[id] = [r.left / innerWidth, r.top / innerHeight]; }
-  place(pos);
-}
-for (const id of ITEMS) $(id).addEventListener('pointerdown', e => {
-  if (!document.body.classList.contains('unlocked') || e.button) return;
-  e.preventDefault();
-  const el = $(id), sx = e.clientX, sy = e.clientY, r = el.getBoundingClientRect();
-  let x0, y0, moved = false;
-  dragging = true; el.setPointerCapture(e.pointerId);
-  const move = ev => {
-    if (!moved) {   // a click alone changes nothing: only a real drag (a few pixels) frees the pieces
-      if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 5) return;
-      moved = true;
-      if (!placed || !placed[id]) freeze();
-      [x0, y0] = placed[id];
-    }
-    placed[id] = [clamp(x0 + (ev.clientX - sx) / innerWidth, 0, Math.max(0, 1 - r.width / innerWidth)),
-                  clamp(y0 + (ev.clientY - sy) / innerHeight, 0, Math.max(0, 1 - r.height / innerHeight))];
-    place(placed);
-  };
-  const up = () => {
-    el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
-    dragging = false;
-    if (!moved) return;
-    applied = JSON.stringify(placed);
-    act('items', {items: placed});
-  };
-  el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
-});
-async function mode() {   // locked or not, what to show and where the pieces are, from the app
+for (const b of boxes) b.onchange = () => {
+  const off = boxes.filter(x => !x.checked).map(x => x.value);
+  hidePieces(off); act('hide', {hide: off});
+};
+async function mode() {   // locked or not, what to show and which pieces, from the app
   try {
     const o = (await (await fetch('/api/app')).json()).overlay || {};
-    const it = JSON.stringify(o.items || null);
-    if (!dragging && it !== applied) { applied = it; place(o.items || null); }
+    if (JSON.stringify(o.hide || []) !== hiddenNow) hidePieces(o.hide || []);
+    if (o.locked) $('pieces').open = false;
     if (!o.locked && !document.body.classList.contains('unlocked')) pages();   // just unlocked: dashboards may have changed
     document.body.classList.toggle('unlocked', !o.locked);
     show(o.page || '');
@@ -222,7 +177,7 @@ const modeLoop = () => mode().then(() => setTimeout(modeLoop, 1000));
 $('lock').onclick = () => act('lock');
 $('close').onclick = () => act('close');
 $('reset').onclick = () => {
-  if (confirm('Reset the overlay? It goes back to its first place and size along the bottom of the screen, shows the HUD again and puts its pieces back in one band.')) act('reset');
+  if (confirm('Reset the overlay? It goes back to its first place and size along the bottom of the screen, shows the HUD again with all its pieces.')) act('reset');
 };
 pages().then(() => { poll(); modeLoop(); });
 </script>
