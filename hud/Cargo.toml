@@ -1,0 +1,17 @@
+[package]
+name = "motorhub-hud"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe = { version = "0.38.0", features = ["glow", "persistence"] }
+global-hotkey = "0.11.0"
+raw-window-handle = "0.6"
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+ureq = { version = "3.6.0", default-features = false }
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = "0.30"

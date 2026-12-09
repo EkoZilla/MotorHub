@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Motor Town telemetry</title>
+<link rel="icon" href="/icon.svg">
 <style>
 :root{--bg:#05070d;--panel:rgba(14,20,34,.8);--well:rgba(3,6,12,.75);--line:#1b2740;--txt:#e3ecff;--dim:#6f7f9c;
 --cy:#22d3ee;--mg:#e879f9;--ok:#2bd46a;--warn:#ffb020;--bad:#ff4545;--rpm:#facc15;--spd:#3d8bff;--quiet:#8494b4;--clu:#b8c4dc;
@@ -23,6 +24,7 @@ header h1 small{font:600 .72rem var(--mono);color:var(--quiet);letter-spacing:0}
 .pill{padding:.1rem .7rem;border-radius:3px;font:.85rem var(--mono);background:var(--well);border:1px solid var(--line);color:var(--dim)}
 .rec{background:var(--well);color:var(--bad);border:1px solid var(--bad);padding:.1rem .8rem;font:600 .85rem var(--mono);letter-spacing:0}
 .rec.on{background:var(--bad);color:#05070d}
+#err{color:var(--bad);font:600 .85rem var(--mono)}   /* the receiver's last error (bad packets): next to Record, red in both looks */
 .pill.upd{color:var(--warn);border-color:var(--warn);font-weight:600;letter-spacing:0;cursor:pointer}
 .pill.upd:hover{background:rgba(255,176,32,.12)}
 #guidebtn{margin-left:auto;text-decoration:none}
@@ -54,9 +56,10 @@ main{padding:.9rem}
 .dim{color:var(--dim)}
 
 /* page: header on top, Entra-style menu on the left, dashboard grid on the right */
-body{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto 1fr;min-height:100vh}
+body{display:grid;grid-template-columns:auto auto minmax(0,1fr);grid-template-rows:auto 1fr;min-height:100vh}
 header{grid-column:1/-1}
-#side{position:sticky;top:var(--hdr,3rem);align-self:start;height:calc(100vh - var(--hdr,3rem));width:15rem;display:flex;flex-direction:column;
+main{grid-column:3}
+#side,#sub{position:sticky;top:var(--hdr,3rem);align-self:start;height:calc(100vh - var(--hdr,3rem));width:15rem;display:flex;flex-direction:column;
   gap:.15rem;padding:.6rem .4rem;background:rgba(8,12,22,.92);border-right:1px solid var(--line);transition:width .15s;overflow:hidden auto}
 .navhead{font:600 .78rem system-ui,sans-serif;color:var(--dim);padding:.9rem .75rem .35rem;white-space:nowrap}
 .navhead:first-child{padding-top:.2rem}
@@ -74,11 +77,15 @@ header{grid-column:1/-1}
 #newpage svg,#imppage svg{background:none;border-style:dashed;color:var(--dim)}
 #newpage:hover,#newpage:hover svg,#imppage:hover,#imppage:hover svg{color:var(--cy)}
 #appnav{margin-top:auto}#appnav[hidden]+#collapse{margin-top:auto}
-#collapse{margin:.6rem .35rem .2rem auto;width:2.3rem;height:2.3rem;padding:0;display:grid;place-items:center;background:rgba(61,139,255,.08);border:1px solid rgba(61,139,255,.45);border-radius:50%;color:var(--spd);cursor:pointer}
-#collapse:hover{background:rgba(61,139,255,.2);border-color:var(--spd)}
-#collapse svg{width:1.2rem;height:1.2rem;transition:transform .15s}
+.collapse{margin:.6rem .35rem .2rem auto;width:2.3rem;height:2.3rem;padding:0;display:grid;place-items:center;background:rgba(61,139,255,.08);border:1px solid rgba(61,139,255,.45);border-radius:50%;color:var(--spd);cursor:pointer}
+.collapse:hover{background:rgba(61,139,255,.2);border-color:var(--spd)}
+.collapse svg{width:1.2rem;height:1.2rem;transition:transform .15s}
 body.mini #side{width:3.8rem}
-body.mini #side .navi span,body.mini .navhead{display:none}
+body.mini #side .navi span,body.mini #side .navhead{display:none}
+/* second menu (Settings, Overlay): its sections, pushed in and pulled out by its own arrow like #side */
+#sub{width:15rem;background:rgba(17,24,40,.92);border-left:1px solid var(--line)}   /* a shade lighter than #side, a line between, as in Entra */#sub[hidden]{display:none}#subcollapse{margin-top:auto}
+body.submini #sub{width:3.8rem}body.submini #sub .navi span,body.submini #sub .navhead{display:none}
+body.submini #subcollapse{margin-left:auto;margin-right:auto}body.submini #subcollapse svg{transform:rotate(180deg)}
 body.mini #pages .navhead+.navi,body.mini #newpage{margin-top:.5rem}
 #expbtn{margin-left:auto}
 body.mini #collapse{margin-left:auto;margin-right:auto}body.mini #collapse svg{transform:rotate(180deg)}
@@ -86,7 +93,7 @@ body.mini #collapse{margin-left:auto;margin-right:auto}body.mini #collapse svg{t
 .pagebar h2{margin:0 .9rem 0 0;font:750 1.6rem/1.1 system-ui,sans-serif;letter-spacing:-.01em}
 .tb{display:inline-flex;align-items:center;gap:.4rem;padding:.38rem .85rem;border-radius:5px;font:600 .88rem system-ui,sans-serif;letter-spacing:0}
 .tb svg{width:1.05rem;height:1.05rem;flex:none}
-.tb[hidden]{display:none}
+.tb[hidden],.navi[hidden]{display:none}
 .tb.ghost{background:var(--well);color:#c3cfe6;border:1px solid var(--line)}
 .tb.ghost:hover{border-color:#2c3d60;color:var(--txt)}
 .tb.ghost.on{background:rgba(34,211,238,.12);border-color:var(--cy);color:var(--cy)}
@@ -112,12 +119,40 @@ body.settings .pagebar,body.settings #grid,body.settings #empty{display:none}
 .setnote.bad{background:rgba(255,69,69,.08);border-color:rgba(255,69,69,.45);margin:0 0 .8rem}
 .setnote ol{margin:.4rem 0 0;padding-left:1.3rem}.setnote li{margin:.3rem 0}
 .setnote code.cmd{display:block;margin-top:.2rem;user-select:all}
-#setlive{margin-top:.8rem;padding-left:1rem;border-left:3px solid var(--dim);color:var(--dim)}
-#setlive.ok{border-color:var(--ok);color:var(--ok)}#setlive.warn{border-color:var(--warn);color:var(--warn)}#setlive.bad{border-color:var(--bad);color:var(--bad)}
+#setlive,#ovstate,#igstate{margin-top:.8rem;padding-left:1rem;border-left:3px solid var(--dim);color:var(--dim)}
+#setlive.ok,#ovstate.ok,#igstate.ok{border-color:var(--ok);color:var(--ok)}#setlive.warn,#ovstate.warn,#igstate.warn{border-color:var(--warn);color:var(--warn)}#setlive.bad,#igstate.bad{border-color:var(--bad);color:var(--bad)}
 #setmsg.warn{color:var(--warn)}
 .setnote{margin-top:1rem;padding:.7rem .9rem;border-radius:6px;background:rgba(61,139,255,.07);border:1px solid rgba(61,139,255,.3);color:#c3cfe6}
 .setnote code,.set code{font-family:var(--mono);color:var(--txt)}
-#setfiles,#setlook{margin-top:1rem;border-left-color:var(--spd)}
+/* Claude > Chat: one column in the middle, like the Claude app: answers fill it, the box to type in stays at the bottom */
+body.chatpage #settitle,body.chatpage #setver{display:none}
+#clchat,html.strip #clchat{max-width:48rem;margin:0 auto;padding:0;background:none;border:0;display:flex;flex-direction:column;align-items:stretch;height:calc(100vh - var(--hdr,3rem) - 2.5rem)}
+#clchat[hidden],html.strip #clchat[hidden]{display:none}   /* the rule above would show it: it is as strong as an id */
+#clchat.empty{justify-content:center}#clchat.empty #cllog{display:none}#clchat:not(.empty) #clintro{display:none}
+#clintro{text-align:center;margin-bottom:1.2rem}#clintro h3{font-size:1.6rem;font-weight:300;margin-bottom:.6rem}#clintro p{margin:0 auto;max-width:36rem}
+#cllog{flex:1;display:flex;flex-direction:column;gap:.6rem;overflow:auto;margin:0 0 .8rem;padding-right:.3rem}
+#clhist{display:flex;flex-direction:column;gap:.05rem}body.submini #clhist,body.submini #clhisthead{display:none}
+#clhist .navi{display:block;padding:.4rem .6rem;font-size:.85rem;overflow:hidden;text-overflow:ellipsis}
+#cllog .msg{padding:.55rem .8rem;border-radius:6px;background:var(--well);border:1px solid var(--line)}
+#cllog .msg p{margin:.25rem 0}#cllog .msg ul{margin:.3rem 0;padding-left:1.3rem}#cllog .msg h4{margin:.5rem 0 .2rem}
+#cllog .you{align-self:flex-end;background:rgba(34,211,238,.08);border-color:rgba(34,211,238,.35);white-space:pre-wrap}
+#cllog .tool,#cllog .note{padding:0 .2rem;background:none;border:0;color:var(--dim);font:.8rem var(--mono)}
+#cllog .error{border-color:rgba(255,69,69,.45);color:var(--bad);white-space:pre-wrap}
+#cllog code.ln{display:block;white-space:pre;overflow-x:auto;font:.82rem var(--mono)}
+#clwait{color:var(--dim);margin-bottom:.5rem}
+#cltext{width:100%;box-sizing:border-box;resize:vertical;font:inherit;padding:.5rem .7rem;background:var(--well);color:var(--txt);border:1px solid var(--line);border-radius:6px}
+#cltext:focus{border-color:var(--cy);outline:none}
+#clmsg{color:var(--bad)}
+#ovscreen h4,#ovgame h4{margin:1.1rem 0 .4rem;font:600 .95rem system-ui,sans-serif}
+#ovpieces,#igpieces,#igdraw{display:grid;grid-template-columns:repeat(auto-fill,minmax(11rem,1fr));gap:.3rem .8rem}
+#igpieces,#igdraw{grid-template-columns:repeat(auto-fill,minmax(16rem,1fr))}
+#ovpieces label,#igpieces label,#igdraw label{display:flex;align-items:center;gap:.45rem;cursor:pointer}#ovpieces input,#igpieces input,#igdraw input{accent-color:var(--cy)}
+#igdir{flex:1;min-width:14rem;font-family:var(--mono);padding:.35rem .5rem;background:var(--well);color:var(--txt);border:1px solid var(--line);border-radius:6px}
+#igdir:focus{border-color:var(--cy);outline:none}
+#igmsg{margin-top:.6rem}#igmsg.ok{color:var(--ok)}#igmsg.bad{color:var(--bad)}#igmsg:empty{display:none}
+#ovgame .dim{color:var(--dim);margin:.2rem 0 .5rem}
+.igbk{display:flex;align-items:center;gap:.8rem;padding:.35rem 0;border-bottom:1px solid var(--line)}.igbk span{flex:1}.igbk small{color:var(--dim)}
+#ighand{margin-top:1.2rem}#ighand summary{cursor:pointer;color:var(--cy)}#ighand ol{padding-left:1.3rem}#ighand li{margin:.35rem 0}
 #editbar{display:contents}
 #editbar[hidden]{display:none}
 .hint{flex-basis:100%;margin-top:.2rem;font-size:.85rem;color:var(--dim)}
@@ -301,7 +336,7 @@ button{cursor:pointer;background:var(--cy);color:#04060b;border:0;font-weight:70
 /* ?view=<dashboard>: one dashboard alone and see-through, for the overlay over the game */
 html.view,body.view{background:transparent!important;overflow:hidden}
 body.view{display:block;min-height:0}
-body.view #top,body.view #side,body.view .pagebar,body.view .px,body.view .rs,body.view #empty{display:none!important}
+body.view #top,body.view #side,body.view #sub,body.view .pagebar,body.view .px,body.view .rs,body.view #empty{display:none!important}
 body.view main{padding:.3rem}
 body.view main *{text-shadow:0 0 1px #000,0 0 1px #000,0 0 2px #000,0 0 .3rem rgba(0,0,0,.6)!important}   /* over the game: a thin black edge keeps text readable */
 /* Strip look (the default; Settings > Look switches to Classic): the overlay HUD's style for the whole dashboard.
@@ -314,11 +349,13 @@ html.strip header h1{font:300 1.4rem system-ui,sans-serif;letter-spacing:.04em}
 html.strip header h1 b{color:var(--txt);font-weight:700}
 html.strip .pill{background:none;border:0;padding:.1rem .35rem;font-size:.8rem;color:var(--dim)}
 html.strip .pill.ok,html.strip .pill.bad,html.strip .pill.warn{box-shadow:none;border:0}
-html.strip .pill.ok::before,html.strip .pill.bad::before{content:'';display:inline-block;width:.45rem;height:.45rem;margin-right:.45rem;border-radius:50%;background:currentColor;box-shadow:0 0 .5rem currentColor;vertical-align:.05rem}
+html.strip .pill.ok{color:var(--ok)}html.strip .pill.bad{color:var(--bad)}html.strip .pill.warn{color:var(--warn)}   /* html.strip .pill above made them all grey */
+html.strip .pill.ok::before,html.strip .pill.bad::before,html.strip #conn::before{content:'';display:inline-block;width:.45rem;height:.45rem;margin-right:.45rem;border-radius:50%;background:currentColor;box-shadow:0 0 .5rem currentColor;vertical-align:.05rem}
 html.strip .pill.upd{border:1px solid var(--warn);border-radius:99px}
 html.strip .rec{background:none;color:var(--txt);border:1px solid rgba(255,255,255,.18);border-radius:99px;padding:.15rem .9rem}
 html.strip .rec.on{background:var(--bad);border-color:var(--bad);color:#06080d}
-html.strip #side{background:linear-gradient(180deg,rgba(12,16,26,.88),rgba(12,16,26,.45));border-right:0}
+html.strip #side,html.strip #sub{background:linear-gradient(180deg,rgba(12,16,26,.88),rgba(12,16,26,.45));border-right:0}
+html.strip #sub{background:linear-gradient(180deg,rgba(26,32,46,.9),rgba(26,32,46,.55));border-left:1px solid var(--line);border-right:1px solid var(--line)}
 html.strip .navi{color:var(--quiet)}
 html.strip .navi svg{background:none;border:0;color:var(--dim)}
 html.strip .navi:hover{background:rgba(255,255,255,.04);color:var(--txt)}
@@ -328,8 +365,8 @@ html.strip .navi.on svg{color:var(--txt);box-shadow:none}
 html.strip .navi.on::before{width:2px;background:var(--txt);box-shadow:none}
 html.strip #newpage svg,html.strip #imppage svg{border:0}
 html.strip #newpage:hover,html.strip #newpage:hover svg,html.strip #imppage:hover,html.strip #imppage:hover svg{color:var(--txt)}
-html.strip #collapse{background:none;border-color:rgba(255,255,255,.16);color:var(--dim)}
-html.strip #collapse:hover{color:var(--txt);border-color:var(--txt);background:none}
+html.strip .collapse{background:none;border-color:rgba(255,255,255,.16);color:var(--dim)}
+html.strip .collapse:hover{color:var(--txt);border-color:var(--txt);background:none}
 html.strip .pagebar h2,html.strip #settings h2{font:300 2.2rem/1.1 system-ui,sans-serif;letter-spacing:.01em}
 html.strip .tb{border-radius:99px}
 html.strip .tb.ghost{background:none;border-color:rgba(255,255,255,.14);color:var(--quiet)}
@@ -365,14 +402,13 @@ html.strip .axle::before{background:rgba(255,255,255,.1)}
 html.strip th{color:var(--dim)}
 html.strip tr:hover td{background:rgba(255,255,255,.03)}
 html.strip .set{background:linear-gradient(90deg,rgba(12,16,26,.75),rgba(12,16,26,.35));border:0;border-left:2px solid var(--txt);border-radius:0}
-html.strip #setfiles{border-left-color:var(--quiet)}
 html.strip .opt{background:none;border-color:var(--line)}
 html.strip .opt:has(input:checked){border-color:var(--txt);background:rgba(255,255,255,.05)}
 html.strip .opt input[type=radio]{accent-color:var(--txt)}
 html.strip .setnote:not(.bad){background:rgba(255,255,255,.04);border-color:var(--line)}
 html.strip .menu,html.strip #upddlg{background:#0b0f18;border-color:rgba(255,255,255,.12)}
 html.strip :focus-visible{outline-color:var(--txt)}
-@media(prefers-reduced-motion:reduce){.lamp.blink.on,.shift.flash .led{animation:none}#side,#collapse svg{transition:none}}
+@media(prefers-reduced-motion:reduce){.lamp.blink.on,.shift.flash .led{animation:none}#side,#sub,.collapse svg{transition:none}}
 </style>
 <script>if (localStorage.getItem('mh.theme') !== 'classic') document.documentElement.classList.add('strip');   // the Look, before anything is drawn</script>
 </head>
@@ -388,7 +424,7 @@ html.strip :focus-visible{outline-color:var(--txt)}
   <button class="pill upd" id="updbtn" hidden></button>
   <button class="pill upd" id="bindpill" title="Open Settings" hidden>Game data: saved address not used</button>
   <span class="pill" id="appmsg" hidden></span>
-  <span class="dim" id="err"></span>
+  <span id="err" role="alert"></span>
   <a class="tb ghost" id="guidebtn" href="https://github.com/EkoZilla/MotorHub/blob/main/docs/GUIDE.md" target="_blank" rel="noopener"
      title="How to use MotorHub: the full guide on GitHub"><svg class="ico" viewBox="0 0 24 24"><path d="M4 5.5C6.5 4.5 9.5 4.5 12 6c2.5-1.5 5.5-1.5 8-.5V19c-2.5-1-5.5-1-8 .5-2.5-1.5-5.5-1.5-8-.5z"/><path d="M12 6v13.5"/></svg>Guide</a>
 </header>
@@ -400,18 +436,23 @@ html.strip :focus-visible{outline-color:var(--txt)}
 
 <nav id="side" aria-label="Dashboards">
   <div id="pages"></div>
+  <button class="navi" data-do="overlay" hidden id="ovnav" title="Telemetry over the game: open, lock and set up the overlay"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M7 15h5M7 11h3"/></svg><span>Overlay</span></button>
   <button class="navi" id="newpage" title="New dashboard"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New dashboard</span></button>
   <button class="navi" id="imppage" title="Add a dashboard from a file someone shared (.json)"><svg class="ico" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg><span>Import dashboard</span></button>
   <input type="file" id="impfile" accept=".json,application/json" hidden>
   <div id="appnav" hidden>
     <div class="navhead">App</div>
+    <button class="navi" data-do="settings" id="setnav" title="Game data, look and your files"><svg class="ico" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.5"/><circle cx="10" cy="17" r="2.5"/></svg><span>Settings</span></button>
+    <button class="navi" data-do="claude" id="clnav" title="Ask Claude about your telemetry, here or in a terminal"><svg class="ico" viewBox="0 0 24 24"><path d="M5 5h14v10H10l-4 4v-4H5z"/></svg><span>Claude</span></button>
     <button class="navi" data-do="simulate" title="Send 60 s of test data (not real game data)"><svg class="ico" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg><span>Send test data</span></button>
-    <button class="navi" data-do="claude" title="Open Claude in a terminal, with the telemetry connected"><svg class="ico" viewBox="0 0 24 24"><path d="M5 5h14v10H10l-4 4v-4H5z"/></svg><span>Open Claude</span></button>
-    <button class="navi" data-do="overlay" title="Telemetry over the game: open the overlay, or unlock it to move it"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M7 15h5M7 11h3"/></svg><span>Overlay</span></button>
-    <button class="navi" data-do="settings" id="setnav" title="Where MotorHub receives the game's data"><svg class="ico" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.5"/><circle cx="10" cy="17" r="2.5"/></svg><span>Settings</span></button>
     <button class="navi" data-do="quit" title="Close MotorHub (finishes a recording first)"><svg class="ico" viewBox="0 0 24 24"><path d="M12 4v8"/><path d="M7.5 6.8a7 7 0 1 0 9 0"/></svg><span>Quit</span></button>
   </div>
-  <button id="collapse" title="Collapse menu" aria-label="Collapse menu"><svg class="ico" viewBox="0 0 24 24"><path d="M12 6l-6 6 6 6M19 6l-6 6 6 6"/></svg></button>
+  <button class="collapse" id="collapse" title="Collapse menu" aria-label="Collapse menu"><svg class="ico" viewBox="0 0 24 24"><path d="M12 6l-6 6 6 6M19 6l-6 6 6 6"/></svg></button>
+</nav>
+<nav id="sub" aria-labelledby="subhead" hidden>
+  <div class="navhead" id="subhead"></div>
+  <div id="sublist"></div>
+  <button class="collapse" id="subcollapse" title="Collapse menu" aria-label="Collapse menu"><svg class="ico" viewBox="0 0 24 24"><path d="M12 6l-6 6 6 6M19 6l-6 6 6 6"/></svg></button>
 </nav>
 
 <main>
@@ -430,9 +471,9 @@ html.strip :focus-visible{outline-color:var(--txt)}
   </div>
   <div id="grid"></div>
   <div id="settings" hidden>
-    <h2>Settings</h2>
+    <h2 id="settitle">Settings</h2>
     <p class="dim" id="setver"></p>
-    <form class="set" id="setform">
+    <form class="set" id="setform" hidden>
       <h3>Receive game data on</h3>
       <div class="setnote bad" id="setwarn" role="alert" hidden></div>
       <p>Where MotorHub listens for Motor Town's telemetry (UDP port <span id="setport">33330</span>). The change works right away and is kept for the next start.</p>
@@ -447,17 +488,80 @@ html.strip :focus-visible{outline-color:var(--txt)}
       <div class="setnote" id="sethint"></div>
       <div id="setlive" role="status" aria-live="polite">Checking&hellip;</div>
     </form>
-    <form class="set" id="setlook">
+    <form class="set" id="setlook" hidden>
       <h3>Look</h3>
       <p>How the dashboard looks. Your panels and layouts stay the same.</p>
       <label class="opt"><input type="radio" name="look" value="strip"><b>Strip</b><small>Clean and light, in the style of the overlay HUD (default).</small></label>
       <label class="opt"><input type="radio" name="look" value="classic"><b>Classic</b><small>The original cockpit look with panels and glowing accents.</small></label>
     </form>
-    <div class="set" id="setfiles">
+    <div class="set" id="setfiles" hidden>
       <h3>Your files</h3>
       <p>Settings, your dashboards, recordings, exported dashboards and logs are all in one folder: <code id="setfolder">MotorHub</code>.
         If MotorHub crashes or something doesn't work, the newest file in <b>logs</b> says what happened: send it along when you report a problem.</p>
       <div class="setrow"><button class="tb ghost" data-sub="">Open MotorHub folder</button><button class="tb ghost" data-sub="logs">Open logs</button></div>
+    </div>
+    <div class="set" id="clchat" hidden>
+      <div id="clintro"><h3>Ask Claude</h3>
+      <p>Claude reads your live telemetry and recordings through MotorHub and answers here. It only uses MotorHub's tools: it can't run commands or change files.
+        It needs Claude Code on this PC and a paid Claude plan (Pro or Max) or Anthropic API credit.</p></div>
+      <div id="cllog" role="log" aria-live="polite"></div>
+      <div id="clwait" hidden>Claude is thinking&hellip;</div>
+      <form id="clform"><textarea id="cltext" rows="3" maxlength="8000" placeholder="Ask about your car, a run or your setup. Enter sends, Shift+Enter starts a new line." aria-label="Message to Claude"></textarea>
+        <div class="setrow"><button class="tb" id="clsend">Send</button><button type="button" class="tb ghost" id="clstop" hidden>Stop</button>
+          <button type="button" class="tb ghost" id="clnew" title="Forget this conversation and start a new one">New chat</button><span id="clmsg" class="bad" role="status"></span></div></form>
+    </div>
+    <div class="set" id="clterm" hidden>
+      <h3>In a terminal</h3>
+      <p>Opens the full Claude Code in its own terminal window, with MotorHub connected. There it can also ask you to run commands or change files.</p>
+      <div class="setrow"><button class="tb" id="clopen">Open Claude in a terminal</button></div>
+    </div>
+    <div class="set" id="ovscreen" hidden>
+      <h3>Over the screen</h3>
+      <p>A see-through HUD in its own window, always on top of the game. The game must run windowed or borderless, not fullscreen.
+        Open it, move and resize it over the game, then lock it: clicks then go through to the game. <b>Ctrl+Shift+O</b> locks or unlocks it while you play.</p>
+      <div id="ovstate" role="status" aria-live="polite">Checking&hellip;</div>
+      <div class="setrow"><button class="tb" id="ovopen">Open</button><button class="tb ghost" data-ov="lock">Lock</button>
+        <button class="tb ghost" data-ov="close">Close</button><button class="tb ghost" data-ov="reset">Reset place and size</button></div>
+      <h4>Shows</h4>
+      <select id="ovpage" aria-label="What the overlay shows"></select>
+      <h4>Pieces of the HUD</h4>
+      <div id="ovpieces"></div>
+    </div>
+    <div class="set" id="ovgame" hidden>
+      <h3>In the game <small class="dim">experimental</small></h3>
+      <p>Puts MotorHub's HUD into the game itself, in place of the game's own driving HUD (rev counter, speed, gauges and more). It works in fullscreen too.
+        It uses <b>UE4SS</b>, a free mod loader for Unreal Engine games: MotorHub downloads it from its official GitHub page and adds a small mod of its own.
+        Optional: nothing in the game changes until you press Install, and Remove puts it all back.</p>
+      <div id="igstate" role="status" aria-live="polite">Checking&hellip;</div>
+      <div class="setrow"><label for="igdir">Game folder</label><input id="igdir" type="text" spellcheck="false" placeholder="…/steamapps/common/Motor Town">
+        <button class="tb ghost" id="igdirset">Use this folder</button></div>
+      <div class="setrow"><button class="tb" id="iginst">Install</button><button class="tb ghost" id="igrem">Remove</button></div>
+      <div id="igmsg" role="alert"></div>
+      <div class="setnote" id="iglinux" hidden><b>One step in Steam (Linux).</b> Proton loads UE4SS only with this launch option.
+        In Steam, right-click Motor Town &gt; Properties &gt; General &gt; Launch options, and paste:
+        <div class="setrow"><code class="cmd" id="iglaunch"></code><button class="tb ghost" id="igcopy">Copy</button></div></div>
+      <h4>MotorHub's HUD in the game</h4>
+      <p class="dim">Drawn at the bottom right while you drive, from the data MotorHub receives: MotorHub must be running. Changes show within 2 seconds.</p>
+      <div id="igdraw"></div>
+      <h4>Hide the game's own HUD</h4>
+      <p class="dim">Changes show in the game within 2 seconds, also while you drive.</p>
+      <div id="igpieces"></div>
+      <h4>Backups</h4>
+      <p class="dim">Before every install, the game's program folder (<code>MotorTown/Binaries/Win64</code>, about 200 MB) is copied to <code>MotorHub/mod/backupfiles</code>
+        and checked. The first backup, the clean game, is always kept, plus the newest 3.</p>
+      <div id="igbackups"></div>
+      <div class="setrow"><button class="tb ghost" data-sub="mod">Open backups folder</button></div>
+      <details id="ighand"><summary>Install by hand instead</summary>
+        <ol>
+          <li>Download <code>UE4SS_v4.0.0.zip</code> from <b>github.com/UE4SS-RE/RE-UE4SS/releases</b> (the release, not the zDEV file).</li>
+          <li>Close the game. Copy the game's <code>MotorTown/Binaries/Win64</code> folder somewhere safe as a backup.</li>
+          <li>Unpack the zip into <code>Motor Town/MotorTown/Binaries/Win64</code>, so <code>dwmapi.dll</code> sits next to <code>MotorTown-Win64-Shipping.exe</code>.</li>
+          <li>Copy MotorHub's <code>MotorHubHUD</code> mod folder into <code>Win64/ue4ss/Mods</code>, and add the line <code>MotorHubHUD : 1</code> to <code>ue4ss/Mods/mods.txt</code>, above the Keybinds lines.</li>
+          <li>Linux: add the launch option above in Steam.</li>
+          <li>To undo: delete <code>dwmapi.dll</code> and the <code>ue4ss</code> folder, or use Steam's "Verify integrity of game files".</li>
+        </ol>
+        <p class="dim">ReShade is not needed for this. For its picture effects, install it from reshade.me with its own installer.</p>
+      </details>
     </div>
   </div>
   <div id="empty" class="empty" hidden><b>No panels on this dashboard yet</b><span>Pick the telemetry you want to watch: gauges, tires, laps, analysis and more.</span><button class="tb" id="emptyadd"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add panel</button></div>
@@ -635,10 +739,10 @@ async function pollLive() {
   } catch (e) { offline = true; setConn(false, 'dashboard offline'); }
   setTimeout(pollLive, 100);
 }
-function setConn(ok, txt) { const c = $('conn'); c.textContent = txt; c.className = 'pill ' + (ok ? 'ok' : 'bad'); }
+function setConn(ok, txt, wait) { const c = $('conn'); c.textContent = txt; c.className = 'pill' + (ok ? ' ok' : wait ? '' : ' bad'); }
 
 function renderLive({status, snap}) {
-  setConn(status.receiving, status.receiving ? 'receiving' : (status.packets_ok ? 'stream stopped' : 'waiting for game'));
+  setConn(status.receiving, status.receiving ? 'receiving' : (status.packets_ok ? 'stream stopped' : 'waiting for game'), !status.packets_ok);
   $('paused').hidden = !status.paused;
   $('pk').textContent = `${status.packets_ok} pkts` + (status.packets_rejected ? `, ${status.packets_rejected} rejected` : '');
   $('proto').textContent = 'proto ' + (status.protocol || '–');
@@ -985,8 +1089,8 @@ $('cbtn').onclick = async () => {
 /* ---------- every other field (/api/full, 5 Hz) ---------- */
 const u = (v, unit, d = 1) => v === null || v === undefined ? '–' : (typeof v === 'number' ? v.toFixed(d) : v) + (unit ? ' ' + unit : '');
 const vec = (a, div = 1, d = 2) => a ? '(' + a.map(x => (x / div).toFixed(d)).join(', ') + ')' : '–';
-const hms = h => { if (h == null) return '–'; const m = Math.floor((h % 1) * 60); return Math.floor(h) + ':' + String(m).padStart(2, '0'); };
-const lapt = s => { if (!s) return '–'; const m = Math.floor(s / 60); return m + ':' + (s - m * 60).toFixed(3).padStart(6, '0'); };
+const hms = h => { if (h == null) return '–'; const m = Math.floor(h * 60 + 1e-6); return Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0'); };   // whole minutes first: 3660 s is 1:01, not 1:00
+const lapt = s => { if (!s) return '–'; s = Math.round(s * 1000) / 1000; const m = Math.floor(s / 60); return m + ':' + (s - m * 60).toFixed(3).padStart(6, '0'); };   // rounded first: never 0:60.000
 const CARD = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const trail = [];
 
@@ -1006,7 +1110,8 @@ function renderFull(p) {
   $('fueltxt').textContent = Math.round((p.fuel_ratio || 0) * 100) + '%'; setV('fuelbar', p.fuel_ratio);
   $('fuelbar').style.background = p.fuel_ratio < 0.15 ? 'var(--bad)' : '';
   $('fuelinfo').innerHTML = [`${u(p.fuel_amount, '', 1)} / ${u(p.fuel_capacity, fu, 0)}`, u(p.fuel_rate_lph, fu + '/h', 1),
-    u(p.fuel_economy_kpl, 'km/' + fu, 1), u(D.fuel_l_per_100km, fu + '/100 km', 1)].map(x => `<span>${esc(x)}</span>`).join('');
+    u(p.fuel_economy_kpl >= 98.9 && !(p.throttle > 0.01) ? null : p.fuel_economy_kpl, 'km/' + fu, 1),   // the game sends 99 when no fuel is used; on throttle 99 is real
+    u(D.fuel_l_per_100km, fu + '/100 km', 1)].map(x => `<span>${esc(x)}</span>`).join('');
 
   $('vname').textContent = p.vehicle_name_en || '–';
   $('vmeta').textContent = `${p.vehicle_key || '?'}, id ${p.vehicle_id}, class 0x${(p.vehicle_class_hash >>> 0).toString(16)}`;
@@ -1166,10 +1271,11 @@ function render() {
   $('delbtn').hidden = !!P.builtin;
   const nav = p => `<button class="navi${p.id === P.id ? ' on' : ''}" data-id="${esc(p.id)}" title="${esc(p.name)}"${p.id === P.id ? ' aria-current="page"' : ''}>` +
     `<svg class="ico" viewBox="0 0 24 24">${NAV_ICON[p.icon] || NAV_ICON.grid}</svg><span>${esc(p.name)}</span></button>`;
-  const own = pages.filter(p => !p.builtin);
+  const own = pages.filter(p => !p.builtin), ov = $('ovnav');   // ov: Overlay, kept right under the built-in dashboards (Stats)
   $('pages').innerHTML = '<div class="navhead">Dashboards</div>' + pages.filter(p => p.builtin).map(nav).join('') +
     (own.length ? '<div class="navhead">Yours</div>' + own.map(nav).join('') : '');
-  for (const b of $('pages').querySelectorAll('.navi')) b.onclick = () => { cur = b.dataset.id; closeMenu(); showSettings(false); render(); save(); };
+  for (const b of $('pages').querySelectorAll('.navi')) b.onclick = () => { cur = b.dataset.id; closeMenu(); showSettings(); render(); save(); };
+  $('pages').insertBefore(ov, $('pages').querySelectorAll('.navhead')[1] || null);
   requestAnimationFrame(() => { drawCharts(); drawMap(); drawPower(); });
 }
 
@@ -1280,22 +1386,25 @@ $('impfile').onchange = async () => {
   const list = d && d.motorhub === 'dashboard' ? [d] : Array.isArray(d?.pages) ? d.pages : [];   // one exported dashboard, or a whole layouts.json
   const added = list.filter(p => p && Array.isArray(p.items)).map(importPage);
   if (!added.length) return flash({ok: false, message: `${f.name} is not a MotorHub dashboard file.`});
-  cur = added[0].id; showSettings(false); render(); save();
+  cur = added[0].id; showSettings(); render(); save();
   flash({ok: true, message: added.length === 1 ? `Imported "${added[0].name}".` : `Imported ${added.length} dashboards.`});
 };
-$('collapse').onclick = () => {
-  const mini = document.body.classList.toggle('mini');
-  localStorage.setItem('mh.mini', mini ? '1' : '');
-  $('collapse').title = mini ? 'Expand menu' : 'Collapse menu'; $('collapse').setAttribute('aria-label', $('collapse').title);
-  setTimeout(() => { drawCharts(); drawMap(); drawPower(); }, 200);
-};
-if (localStorage.getItem('mh.mini') || innerWidth < 800) $('collapse').click();
+for (const [id, cls] of [['collapse', 'mini'], ['subcollapse', 'submini']]) {   // the arrows that push a menu in to its icons and pull it out
+  const b = $(id), key = 'mh.' + cls;
+  b.onclick = () => {
+    const mini = document.body.classList.toggle(cls);
+    localStorage.setItem(key, mini ? '1' : '');
+    b.title = mini ? 'Expand menu' : 'Collapse menu'; b.setAttribute('aria-label', b.title);
+    setTimeout(() => { drawCharts(); drawMap(); drawPower(); }, 200);
+  };
+  if (localStorage.getItem(key) || innerWidth < 800) b.click();
+}
 new ResizeObserver(() => document.documentElement.style.setProperty('--hdr', $('top').offsetHeight + 'px')).observe($('top'));
 
 // App menu: only when MotorHub runs as the app (its own window), not for a dashboard served by Claude's connector
 // the update check runs in the background at start, so ask again a little later
 const appInfo = () => fetch('/api/app').then(r => r.json()).then(d => {
-  $('appnav').hidden = !d.app; const ver = d.version === 'dev' ? 'dev' : 'v' + d.version;
+  $('appnav').hidden = $('ovnav').hidden = !d.app; const ver = d.version === 'dev' ? 'dev' : 'v' + d.version;
   $('ver').textContent = ver;
   $('setver').textContent = d.version === 'dev' ? "You're running MotorHub from source (dev): no update check." :
     `You're running MotorHub ${ver}.` + (d.update ? ` ${d.update.version} is out.` : '');
@@ -1311,14 +1420,15 @@ appInfo(); setTimeout(appInfo, 15000);
 
 // What's new: release notes from GitHub, the small part of Markdown they use; all text is escaped first
 let newRel = null;
-function md(t) {
+function md(t, code) {   // code: keep code blocks (Claude's answers), else they are left out (release notes)
   const inl = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
   let out = '', list = false, fence = false;
   for (const line of String(t).replace(/\r/g, '').split('\n')) {
     if (line.trim().startsWith('```')) { fence = !fence; continue; }   // code blocks (checksums) are left out
     const li = line.match(/^\s*[-*] (.*)/), h = line.match(/^#{1,6} (.*)/);
     if (list && !li) { out += '</ul>'; list = false; }
-    if (fence || !line.trim()) continue;
+    if (fence) { if (code && line.trim()) out += `<code class="ln">${esc(line)}</code>`; continue; }
+    if (!line.trim()) continue;
     if (li) { if (!list) { out += '<ul>'; list = true; } out += `<li>${inl(li[1])}</li>`; }
     else out += h ? `<h4>${inl(h[1])}</h4>` : `<p>${inl(line)}</p>`;
   }
@@ -1353,8 +1463,8 @@ $('guidebtn').onclick = e => {   // the app window opens it in the system browse
   e.preventDefault();
   post('/api/app', {do: 'guide'}).then(flash).catch(() => {});
 };
-for (const b of document.querySelectorAll('#appnav .navi')) b.onclick = async () => {
-  if (b.dataset.do === 'settings') return showSettings(true);
+for (const b of document.querySelectorAll('#appnav .navi, #ovnav')) b.onclick = async () => {
+  if (SUBS[b.dataset.do]) return showSettings(b.dataset.do);
   let msg;
   try {
     msg = (await (await fetch('/api/app', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({do: b.dataset.do})})).json());
@@ -1366,21 +1476,190 @@ function flash(msg) {   // short message in the header: App menu, export, import
   clearTimeout(m.t); m.t = setTimeout(() => { m.hidden = true; }, msg.ok ? 8000 : 10000);
 }
 
-// Settings page: where the game's data is received (POST /api/app do=listen)
-let liveT;
-function showSettings(on) {
-  if (on && editing) $('editbtn').click();
-  document.body.classList.toggle('settings', on); $('settings').hidden = !on; $('setnav').classList.toggle('on', on);
-  for (const b of $('pages').querySelectorAll('.navi')) b.classList.toggle('on', !on && b.dataset.id === cur);
+// Settings and Overlay (App menu): a second menu with their sections; the page shows the one picked
+const ICO = d => `<svg class="ico" viewBox="0 0 24 24">${d}</svg>`;
+const SUBS = {
+  settings: {title: 'Settings', nav: 'setnav', items: [
+    ['setform', 'Receive game data', ICO('<path d="M5.5 10a9 9 0 0 1 13 0M8.5 13a5 5 0 0 1 7 0"/><circle class="f" cx="12" cy="16.5" r="1.6"/>')],
+    ['setlook', 'Look', ICO('<circle cx="12" cy="12" r="8"/><path class="f" d="M12 4a8 8 0 0 0 0 16z"/>')],
+    ['setfiles', 'Your files', ICO('<path d="M4 6.5h6l2 2h8V18H4z"/>')]]},
+  claude: {title: 'Claude', nav: 'clnav', items: [
+    ['clchat', 'Chat', ICO('<path d="M5 5h14v10H10l-4 4v-4H5z"/>')],
+    ['clterm', 'In a terminal', ICO('<rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M7 10l3 2-3 2M12 15h4"/>')]]},
+  overlay: {title: 'Overlay', nav: 'ovnav', items: [
+    ['ovscreen', 'Over the screen', ICO('<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 20h6M12 16v4"/>')],
+    ['ovgame', 'In the game', ICO('<path d="M6 9h12a3 3 0 0 1 3 3v2a3 3 0 0 1-5.2 2L14 14h-4l-1.8 2A3 3 0 0 1 3 14v-2a3 3 0 0 1 3-3z"/><path d="M7.5 11v3M6 12.5h3"/><circle class="f" cx="16" cy="12" r="1"/>')]]},
+};
+const subPick = {settings: 'setform', claude: 'clchat', overlay: 'ovscreen'};   // the section each one opens on: the last one picked
+let liveT, subOn = '';
+function showSettings(group, sec) {   // group: 'settings' or 'overlay'; none = back to the dashboards
+  const G = SUBS[group];
+  if (G && editing) $('editbtn').click();
+  if (G) subPick[group] = sec || subPick[group];
+  subOn = G ? group : '';
+  document.body.classList.toggle('settings', !!G); $('settings').hidden = $('sub').hidden = !G;
+  for (const k in SUBS) $(SUBS[k].nav).classList.toggle('on', k === subOn);
+  for (const b of $('pages').querySelectorAll('.navi[data-id]')) b.classList.toggle('on', !G && b.dataset.id === cur);
+  for (const k in SUBS) for (const [id] of SUBS[k].items) $(id).hidden = !G || id !== subPick[group];
+  if (!G) document.body.classList.remove('chatpage');
   clearInterval(liveT);
-  if (!on) return;
+  if (!G) return;
   closeMenu();
+  $('subhead').textContent = $('settitle').textContent = G.title; $('setver').hidden = group !== 'settings';
+  $('sublist').innerHTML = G.items.map(([id, name, ico]) => `<button class="navi${id === subPick[group] ? ' on' : ''}" data-sec="${id}" title="${name}"` +
+    `${id === subPick[group] ? ' aria-current="page"' : ''}>${ico}<span>${name}</span></button>`).join('');
+  for (const b of $('sublist').children) b.onclick = () => showSettings(group, b.dataset.sec);
+  document.body.classList.toggle('chatpage', group === 'claude' && subPick.claude === 'clchat');
+  if (group === 'claude') { $('sublist').insertAdjacentHTML('beforeend', '<div class="navhead" id="clhisthead">Recent</div><div id="clhist"></div>'); clList(); }
   if ($('setmsg').className !== 'bad') $('setmsg').textContent = '';   // an error stays until something is changed
-  fetch('/api/app').then(r => r.json()).then(d => fillSettings(d.settings)).catch(() => {});
-  liveT = setInterval(() => fetch('/api/app').then(r => r.json()).then(d => d.settings && liveStatus(d.settings))
-    .catch(() => liveStatus(null)), 1000);
+  $('ovpage').innerHTML = '<option value="">HUD</option>' + pages.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+  const poll = first => fetch('/api/app').then(r => r.json()).then(d => {
+    if (first) fillSettings(d.settings); else if (d.settings) liveStatus(d.settings);
+    ovState(d.overlay);
+    if (group === 'claude') clPoll();
+    if (group === 'overlay' && subPick.overlay === 'ovgame') igPoll(first);
+  }).catch(() => { liveStatus(null); ovState(null); });
+  poll(true);
+  liveT = setInterval(poll, 1000);
 }
-$('bindpill').onclick = () => showSettings(true);
+$('bindpill').onclick = () => showSettings('settings', 'setform');
+// Claude > Chat: Claude Code runs inside MotorHub (POST do=chat, chat_poll, chat_stop, chat_new); the answers come in by polling
+let clN = 0, clBusy = false, clId = null;
+function clList() {   // Recent: past chats in the second menu, the open one marked; a click reopens it
+  return post('/api/app', {do: 'chat_list'}).then(d => {
+    const h = $('clhist');
+    if (!h) return;
+    h.innerHTML = (d.chats || []).map(c => `<button class="navi${c.id === clId ? ' on' : ''}" data-id="${esc(c.id)}" title="${esc(c.title)}">${esc(c.title)}</button>`).join('') ||
+      '<span class="navi dim">No chats yet</span>';
+    for (const b of h.querySelectorAll('button')) b.onclick = () => post('/api/app', {do: 'chat_open', id: b.dataset.id}).then(r => {
+      if (!r.ok) return flash(r);
+      clReset(); showSettings('claude', 'clchat');
+    }).catch(() => {});
+  }).catch(() => {});
+}
+function clReset() { $('cllog').innerHTML = ''; clN = 0; $('clmsg').textContent = ''; }
+function clPoll() {
+  return post('/api/app', {do: 'chat_poll', since: clN}).then(d => {
+    if (d.n < clN) $('cllog').innerHTML = '';   // started over (New chat)
+    for (const it of d.items || []) {
+      const el = document.createElement('div');
+      el.className = 'msg ' + it.role;
+      if (it.role === 'claude') el.innerHTML = md(it.text, true);
+      else el.textContent = it.role === 'tool' ? `Used ${it.text}` : it.text;
+      $('cllog').append(el);
+    }
+    if ((d.items || []).length) $('cllog').scrollTop = $('cllog').scrollHeight;
+    clN = d.n; $('clstop').hidden = $('clwait').hidden = !d.busy; $('clsend').disabled = !!d.busy;
+    $('clchat').classList.toggle('empty', !clN);
+    if ((clBusy && !d.busy) || d.id !== clId) { clId = d.id; clList(); }   // an answer ended (it is saved then) or another chat is open
+    clBusy = !!d.busy;
+  }).catch(() => {});
+}
+$('clform').onsubmit = e => {
+  e.preventDefault();
+  const text = $('cltext').value.trim();
+  if (!text || $('clsend').disabled) return;
+  $('clsend').disabled = true; $('clmsg').textContent = '';
+  post('/api/app', {do: 'chat', text}).then(r => {
+    if (r.ok) $('cltext').value = ''; else $('clmsg').textContent = r.message || 'Claude could not start.';
+  }).catch(() => { $('clmsg').textContent = 'MotorHub is not answering.'; }).then(clPoll);
+};
+$('cltext').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('clform').requestSubmit(); } };
+$('clstop').onclick = () => post('/api/app', {do: 'chat_stop'}).then(clPoll).catch(() => {});
+$('clnew').onclick = () => post('/api/app', {do: 'chat_new'}).then(() => { clReset(); return clPoll(); }).then(clList).catch(() => {});
+$('clopen').onclick = () => post('/api/app', {do: 'claude'}).then(flash).catch(() => {});
+// Overlay > Over the screen: the same commands as the overlay's own buttons (POST do=overlay cmd)
+const OV_PIECES = [['tires', 'Tires'], ['fuelg', 'Fuel'], ['lampsL', 'ABS, TC, P, LIM'], ['mid', 'Speed and gear'],   // ids of the HUD's .it pieces in overlay.html
+                   ['laps', 'Lap times'], ['lampsR', 'Hot, shift'], ['boostg', 'Boost']];
+$('ovpieces').innerHTML = OV_PIECES.map(([id, name]) => `<label><input type="checkbox" value="${id}" checked>${name}</label>`).join('');
+let ovSending = Promise.resolve(), ovQueued = 0;   // Pieces saves go one at a time, in click order, as on the overlay
+const ovAct = (cmd, extra) => post('/api/app', {do: 'overlay', cmd, ...extra});
+function ovState(o) {
+  const el = $('ovstate');
+  if (!o) { el.className = 'bad'; el.textContent = 'MotorHub is not answering.'; return; }
+  el.className = o.open ? 'ok' : '';
+  el.textContent = !o.open ? 'Closed.' : o.locked ? 'Open and locked: clicks go through to the game.' : 'Open and unlocked: move and resize it, then lock it.';
+  $('ovopen').textContent = o.open && o.locked ? 'Unlock' : 'Open';
+  $('ovopen').disabled = o.open && !o.locked;
+  document.querySelector('[data-ov="lock"]').disabled = !o.open || o.locked;
+  document.querySelector('[data-ov="close"]').disabled = !o.open;
+  if (document.activeElement !== $('ovpage')) $('ovpage').value = o.page || '';
+  if (!ovQueued) for (const b of $('ovpieces').querySelectorAll('input')) b.checked = !(o.hide || []).includes(b.value);   // not while a click is being saved
+}
+$('ovopen').onclick = () => post('/api/app', {do: 'overlay'}).then(flash).catch(() => {});
+for (const b of document.querySelectorAll('[data-ov]')) b.onclick = () => {
+  if (b.dataset.ov === 'reset' && !confirm('Reset the overlay? It goes back to its first place and size along the bottom of the screen, shows the HUD again with all its pieces.')) return;
+  ovAct(b.dataset.ov).then(flash).catch(() => {});
+};
+$('ovpage').onchange = () => ovAct('page', {page: $('ovpage').value}).catch(() => {});
+for (const b of $('ovpieces').querySelectorAll('input')) b.onchange = () => {
+  const off = [...$('ovpieces').querySelectorAll('input')].filter(x => !x.checked).map(x => x.value);
+  ovQueued++;
+  ovSending = ovSending.then(() => ovAct('hide', {hide: off})).catch(() => {}).then(() => ovQueued--);
+};
+// Overlay > In the game: UE4SS + MotorHub's mod hide the game's own HUD (POST do=ingame cmd status, dir, hide, install, remove, restore)
+let igSending = Promise.resolve(), igQueued = 0, igBusy = false;
+const igAct = (cmd, extra) => post('/api/app', {do: 'ingame', cmd, ...extra});
+function igPoll(first) {
+  return igAct('status').then(d => igState(d, first)).catch(() => igState(null));
+}
+function igState(d, first) {
+  const el = $('igstate'), say = (cls, html) => { el.className = cls; el.innerHTML = html; };
+  if (!d || !d.ok) return say('bad', 'MotorHub is not answering.');
+  const j = d.job || {};
+  if (first || document.activeElement !== $('igdir')) $('igdir').value = d.dir;
+  $('iglinux').hidden = !d.linux; $('iglaunch').textContent = d.launch;
+  if (j.busy) say('warn', esc(j.step) + '&hellip;');
+  else if (!d.found) say('bad', 'Motor Town wasn\'t found. Enter its folder (the one with <code>MotorTown</code> in it) and press Use this folder.');
+  else if (d.mod) say('ok', `Installed: UE4SS and MotorHub's mod are in the game.${d.running ? ' The game is running: changes below show in it.' : ''}`);
+  else if (d.running) say('warn', 'Motor Town is running: close it to install. Its files can\'t be changed while it runs.');
+  else if (d.ue4ss) say('', 'UE4SS is in the game (installed by you or another tool), MotorHub\'s mod is not. Install adds only the mod.');
+  else say('', `Not installed. Install backs up the game folder, downloads UE4SS ${esc(d.ue4ss_version)} (${d.ue4ss_mb} MB) from GitHub and adds MotorHub's mod.`);
+  if (igBusy && !j.busy) { $('igmsg').className = j.error ? 'bad' : 'ok'; $('igmsg').textContent = j.error || j.done || ''; }
+  igBusy = !!j.busy;
+  const stop = j.busy || d.running;
+  $('iginst').disabled = stop || !d.found; $('igrem').disabled = stop || !d.mod; $('igdirset').disabled = !!j.busy;
+  $('iginst').textContent = d.mod ? 'Install again' : 'Install';
+  $('iginst').title = $('igrem').title = d.running ? 'Close Motor Town first: its files can\'t be changed while it runs.' : '';
+  if (first || !$('igpieces').children.length) $('igpieces').innerHTML = d.pieces.map(p => `<label><input type="checkbox" value="${esc(p.id)}">${esc(p.name)}</label>`).join('');
+  if (!igQueued) for (const b of $('igpieces').querySelectorAll('input')) b.checked = d.hide.includes(b.value);
+  if (first || !$('igdraw').children.length) $('igdraw').innerHTML = d.draw.map(p => `<label><input type="checkbox" value="${esc(p.id)}">${esc(p.name)}</label>`).join('');
+  if (!igQueued) for (const b of $('igdraw').querySelectorAll('input')) b.checked = d.show.includes(b.value);
+  for (const b of $('igdraw').querySelectorAll('input')) b.onchange = () => {
+    const on = [...$('igdraw').querySelectorAll('input')].filter(x => x.checked).map(x => x.value);
+    igQueued++;
+    igSending = igSending.then(() => igAct('show', {show: on})).catch(() => {}).then(() => igQueued--);
+  };
+  for (const b of $('igpieces').querySelectorAll('input')) b.onchange = () => {
+    const on = [...$('igpieces').querySelectorAll('input')].filter(x => x.checked).map(x => x.value);
+    igQueued++;
+    igSending = igSending.then(() => igAct('hide', {hide: on})).catch(() => {}).then(() => igQueued--);
+  };
+  const bk = d.backups || [];
+  $('igbackups').innerHTML = bk.length ? bk.map(b => `<div class="igbk"><span>${esc(b.made || b.name)}${b.first ? ' <small>(clean game, kept)</small>' : ''}</span>` +
+    `<small>${b.files} files, ${b.mb} MB</small><button class="tb ghost" data-restore="${esc(b.name)}"${stop ? ' disabled' : ''}>Restore</button></div>`).join('')
+    : '<p class="dim">No backups yet.</p>';
+  for (const b of $('igbackups').querySelectorAll('[data-restore]')) b.onclick = () => {
+    if (!confirm('Restore this backup? MotorHub\'s files (UE4SS and its mod) are removed first, then the game files from this backup are copied back.')) return;
+    igRun('restore', {name: b.dataset.restore});
+  };
+}
+function igRun(cmd, extra) {
+  $('igmsg').textContent = '';
+  igAct(cmd, extra).then(r => { if (!r.ok) { $('igmsg').className = 'bad'; $('igmsg').textContent = r.message; } else igBusy = true; return igPoll(); })
+    .catch(() => { $('igmsg').className = 'bad'; $('igmsg').textContent = 'MotorHub is not answering.'; });
+}
+$('iginst').onclick = () => {
+  if (!confirm('Install? MotorHub backs up the game folder MotorTown/Binaries/Win64 (about 200 MB) into MotorHub/mod/backupfiles, ' +
+    'downloads UE4SS from github.com/UE4SS-RE and adds its files and MotorHub\'s mod to the game folder. Remove takes them out again.')) return;
+  igRun('install');
+};
+$('igrem').onclick = () => { if (confirm('Remove UE4SS and MotorHub\'s mod from the game? The game shows its own HUD again.')) igRun('remove'); };
+$('igdirset').onclick = () => igAct('dir', {dir: $('igdir').value}).then(r => {
+  $('igmsg').className = r.ok ? 'ok' : 'bad'; $('igmsg').textContent = r.ok ? 'Game folder found.' : r.message;
+  if (r.ok) igState(r, true);
+}).catch(() => {});
+$('igcopy').onclick = () => navigator.clipboard.writeText($('iglaunch').textContent).then(() => flash({ok: true, message: 'Launch option copied.'}), () => {});
 // one line on what is arriving right now, so a setup can be checked without leaving Settings
 function liveStatus(st) {
   const el = $('setlive'), x = st && st.rx, say = (cls, html) => { el.className = cls; el.innerHTML = html; };
@@ -1420,7 +1699,7 @@ function fillSettings(st) {
     .then(() => { $('copyip').textContent = 'Copied'; }, () => { $('copyip').textContent = 'Select and copy it'; });
   liveStatus(st);
 }
-for (const b of document.querySelectorAll('#setfiles button')) b.onclick = () =>
+for (const b of document.querySelectorAll('[data-sub]')) b.onclick = () =>
   post('/api/app', {do: 'folder', sub: b.dataset.sub}).then(flash).catch(() => flash({ok: false, message: 'MotorHub is not answering.'}));
 $('bindip').onfocus = $('bindip').oninput = () => { $('setform').bind.value = 'custom'; };
 $('setform').addEventListener('input', () => { $('setmsg').textContent = ''; $('setmsg').className = ''; });   // a new pick: the old message is out of date

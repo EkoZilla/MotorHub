@@ -1,4 +1,4 @@
-"""Motor Town telemetry -> MCP server (stdio). Started by Claude: motortown --mcp
+"""Motor Town telemetry -> MCP server (stdio). Started by Claude: motorhub --mcp
 
 Also serves the dashboard at http://localhost:8765 (MT_DASH_PORT, MT_DASH=0 to disable).
 Env: MT_PORT=33330 MT_BIND=127.0.0.1 MT_FORWARD=host:port MT_HISTORY_S=1200
@@ -16,7 +16,7 @@ store = S.from_env()
 if os.environ.get("MT_DASH", "1") != "0":
     dashboard.start(store)
 
-mcp = FastMCP("motortown-telemetry")
+mcp = FastMCP("motorhub")
 
 
 @mcp.tool()
@@ -53,9 +53,10 @@ def analyze(seconds: float = 60, run: int | None = None, lap: int | None = None,
     """Analyze driving: inputs, g peaks, engine/power curve/shift points, per-wheel
     temps/load/suspension (bottoming, topping out), cornering balance, braking and wheelspin.
     Default window is the last `seconds`. Pass `run` (see list_runs) to analyze a whole run,
-    and `lap` to restrict it to one lap/attempt. Paused time is excluded.
+    and `lap` to restrict it to one lap/attempt (of `run`, else of the current run). Paused time is excluded.
     Pass `recording` (a name from list_recordings) to analyze a saved session instead of live data."""
-    data, run_info = _source(recording).select(seconds=None if run is not None else seconds, run=run, lap=lap)
+    whole = run is not None or lap is not None   # a lap: all of it, also when it ended more than `seconds` ago
+    data, run_info = _source(recording).select(seconds=None if whole else seconds, run=run, lap=lap)
     if not data:
         return {"error": "no samples in that selection"}
     return S.analyze(data, run_info)
@@ -150,6 +151,3 @@ def laps() -> dict:
 def main():
     mcp.run()  # stdio
 
-
-if __name__ == "__main__":
-    main()

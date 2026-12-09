@@ -3,7 +3,8 @@
 MotorHub is a free companion app for **Motor Town: Behind The Wheel**. It reads the telemetry the
 game already sends out (speed, engine, pedals, every wheel, weather, races and more) and turns it
 into a live dashboard, saved recordings and setup analysis. It runs on your PC, needs no mod and
-nothing installed, and only reads data: it can't change anything in the game.
+nothing installed, and only reads data: it can't change anything in the game (unless you install the
+optional in-game HUD).
 
 **[Quick setup](#quick-setup)** · **[📖 Full guide](docs/GUIDE.md)** · **[Download](https://github.com/EkoZilla/MotorHub/releases)**
 
@@ -23,6 +24,8 @@ nothing installed, and only reads data: it can't change anything in the game.
   points, power curve, tire temperatures and suspension per wheel, lap times.
 - **Compares setups**: label a run with what you changed ("softer rear springs"), drive the same
   route again, and see what changed, even between sessions on different days.
+- **Optional, experimental: MotorHub's HUD inside the game**, in place of the game's own driving HUD,
+  also in fullscreen. It installs the UE4SS mod loader; see the [guide](docs/GUIDE.md#motorhubs-hud-inside-the-game-optional-experimental).
 - **Optional: ask Claude** (paid Claude plan or API credit needed). Claude reads the same data and
   answers questions like "why does it spin out of corners?" with tuning suggestions for race,
   street, offroad, trucking or towing.
@@ -46,10 +49,10 @@ for a browser). Claude connects through MCP (Model Context Protocol) using the s
 </details>
 
 ## Quick setup
-1. Download `motortown-windows.exe` or `motortown-linux` from
+1. Download `motorhub-windows.exe` or `motorhub-linux` (v0.3.1 and older: `motortown-…`) from
    [Releases](https://github.com/EkoZilla/MotorHub/releases) and put it in a folder of its own
    (it saves your dashboards, recordings and logs in a `MotorHub` folder next to it).
-   On Linux, make it runnable once first: `chmod +x motortown-linux`.
+   On Linux, make it runnable once first: `chmod +x motorhub-linux`.
 2. Run it. A **MotorHub** window opens with the dashboard.
    - Windows 10/11 have everything it needs.
    - Linux uses WebKitGTK 4.1 (`libwebkit2gtk-4.1`), which most desktops already have. Without it,

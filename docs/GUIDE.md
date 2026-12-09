@@ -58,9 +58,9 @@ Also good to know:
 
 ## Without the window
 The same program from a terminal:
-- `motortown --dashboard`: dashboard only, open http://localhost:8765 in a browser. Ctrl+C stops it.
-- `motortown --mcp`: the MCP server Claude starts (it also serves the dashboard).
-- `motortown --simulate --seconds 60`: fake car (not real game data), to test without the game.
+- `motorhub --dashboard`: dashboard only, open http://localhost:8765 in a browser. Ctrl+C stops it.
+- `motorhub --mcp`: the MCP server Claude starts (it also serves the dashboard).
+- `motorhub --simulate --seconds 60`: fake car (not real game data), to test without the game.
 
 Run only one MotorHub at a time: they share UDP port 33330.
 
@@ -96,15 +96,35 @@ Both choices are saved with your dashboards in `layouts.json`, so they come back
 
 ## Overlay over the game
 
-App menu > **Overlay** opens a see-through HUD strip (speed, gear, rev bar, tires, fuel, assist lamps, lap times, boost) that stays on top of the game. The first time it sits along the bottom of your main screen.
+**Overlay** in the side menu, right under Stats, opens the Overlay page. Under **Over the screen**, **Open** shows a see-through HUD strip (speed, gear, rev bar, tires, fuel, assist lamps, lap times, boost) that stays on top of the game. The first time it sits along the bottom of your main screen. Everything for it is set on that page; the HUD itself has no buttons.
 
 1. Run the game **windowed or borderless**. Nothing can be drawn over exclusive fullscreen.
-2. Move and resize the HUD, then press **Lock** on it. On Linux use its title bar and edges. On Windows it has no frame, so it stays see-through: drag it to move it, and drag the small grip in its bottom-right corner to resize it. Locked, it has no frame and your clicks go through to the game.
-3. **Show** on the unlocked HUD picks what it shows: the HUD, or any dashboard. For the game, make a small dashboard with only the panels you want and pick it here.
-4. **Pieces** on the unlocked HUD chooses what it shows: tires, fuel, the ABS/TC/P/LIM lamps, speed and gear, lap times, the hot and shift lamps, boost. The band closes up around what's left.
-5. To move it again, press **Ctrl+Shift+O**, also while you drive, or **Overlay** in the App menu. **Ctrl+Shift+O** locks it again. **Close** on the HUD closes it. Its place and size are saved as soon as you change them, so it opens in the same spot next time. **Reset** on the unlocked HUD puts it back along the bottom of the screen, showing the HUD with all its pieces (it asks first).
+2. Move and resize the HUD, then press **Lock** on the Overlay page or **Ctrl+Shift+O**. On Linux use its title bar and edges. On Windows it has no frame, so it stays see-through: drag it to move it, and drag the small grip in its bottom-right corner to resize it. Locked, it has no frame and your clicks go through to the game.
+3. **Shows** picks what it shows: the HUD, or any dashboard. For the game, make a small dashboard with only the panels you want and pick it here.
+4. **Pieces of the HUD** chooses what the HUD shows: tires, fuel, the ABS/TC/P/LIM lamps, speed and gear, lap times, the hot and shift lamps, boost. The band closes up around what's left.
+5. To move it again, press **Ctrl+Shift+O**, also while you drive, or **Unlock** on the Overlay page. **Ctrl+Shift+O** locks it again. **Close** closes it. Its place and size are saved as soon as you change them, so it opens in the same spot next time. **Reset place and size** puts it back along the bottom of the screen, showing the HUD with all its pieces (it asks first).
 
 On Linux the HUD runs as an X11 window (XWayland on a Wayland desktop), the same as the game under Proton, so it can stay above it.
+
+## MotorHub's HUD inside the game (optional, experimental)
+**Experimental:** it changes the game's HUD through a mod loader, so a game update can break it until
+MotorHub is updated. The part of the mod that reads the game is shipped sealed (`game.dat`), so the game's internals aren't published as readable source; the rest of the mod is plain Lua.
+
+**Overlay** > **In the game** puts MotorHub's HUD into the game itself, at the bottom centre while you drive: the same band as the over-the-screen overlay (tires, fuel, lamps, speed and gear with the rev bar, lap times, boost). Under HOT and SHIFT it shows the game's own damage icons for body, engine, radiator, brakes and tires: dim while the part is fine, then yellow, orange and red as it wears, like in the game. It hides the game's own driving HUD in its place (rev counter, gear, speed, the fuel, boost and temperature bars, fuel use, warning lamps and key hints). It's drawn by the game, so it works in fullscreen too. Speed, revs, gear, fuel and the TC, P, LIM and HOT lamps come straight from the game, so they work even when MotorHub isn't running. Tires, lap times, boost and the ABS lamp only exist in the game's telemetry: while MotorHub runs, it passes them to the game about 30 times a second, and without it those pieces stay out. That goes through memory, not the disk: on Linux `/dev/shm`, on Windows a small temporary file in the mod's folder, which Windows keeps in memory. It uses **UE4SS**, a free mod loader for Unreal Engine games, plus a small MotorHub mod. MotorHub doesn't ship UE4SS: it downloads it from UE4SS's official GitHub release when you press Install.
+
+1. Close Motor Town. MotorHub finds the game through Steam; if it shows "not found", enter the game folder (the one with `MotorTown` in it) and press **Use this folder**.
+2. Press **Install**. MotorHub downloads UE4SS v4.0.0 (8.8 MB) and checks it, then copies the game's program folder (`MotorTown/Binaries/Win64`, about 200 MB) into `MotorHub/mod/backupfiles` and checks the copy, then adds UE4SS and its mod to the game folder. Nothing changes if the download or the backup fails.
+3. **Linux (Proton):** in Steam, right-click Motor Town > Properties > General > **Launch options**, and paste `WINEDLLOVERRIDES="dwmapi=n,b" %command%`. The page has a Copy button. Without it, Proton doesn't load UE4SS and the game looks as before.
+4. Start the game. Under **MotorHub's HUD in the game**, tick what to show; under **Hide the game's own HUD**, what to hide. Changes show in the game within 2 seconds, also while you drive.
+
+**Remove** takes out exactly the files Install added, and the game shows its own HUD again. **Restore** next to a backup does the same, then copies the game's files from that backup back. The first backup (the clean game) is always kept, plus the newest 3. Steam's "Verify integrity of game files" also repairs the game's own files, but it leaves UE4SS's files in place: use Remove for those.
+
+Good to know:
+- Antivirus programs sometimes warn about UE4SS's `dwmapi.dll`, because it loads itself into the game. It's the official file, checked by its checksum.
+- A game update can stop UE4SS from working until UE4SS is updated; the game then simply shows its own HUD again.
+- Whether Motor Town's multiplayer servers allow client mods is up to the developers: check with them before using it online.
+- Install by hand: the page has the steps under **Install by hand instead**.
+- How it works inside, for developers who want to build something similar: [INGAME-HUD.md](INGAME-HUD.md).
 
 ## Your files
 Everything MotorHub saves is in one folder called `MotorHub`, next to the app:
@@ -113,8 +133,11 @@ Everything MotorHub saves is in one folder called `MotorHub`, next to the app:
 MotorHub/
 ├─ settings.json   App > Settings
 ├─ layouts.json    your dashboards
+├─ chats.json      App > Claude: your past chats
+├─ motorhub-mcp.json  Linux: how Claude starts MotorHub's connector (rewritten each time)
 ├─ recordings/     your recorded drives
 ├─ dashboards/     dashboards you exported to share
+├─ mod/            Overlay > In the game: what it installed, and backups of the game folder
 └─ logs/           what happened at each start, errors and crashes
 ```
 
@@ -145,12 +168,14 @@ the free plan. The telemetry you ask about is sent to Anthropic to answer you.
 
 To add it yourself, point the MCP command at the app with the `--mcp` argument (close the MotorHub
 window first: both use UDP port 33330):
-- Claude Code: `claude mcp add motortown -- /path/to/motortown --mcp`
+- Claude Code: `claude mcp add motorhub -- /path/to/motorhub --mcp`
 - Claude Desktop, in `claude_desktop_config.json`:
 
 ```json
-{ "mcpServers": { "motortown": { "command": "C:/path/to/motortown.exe", "args": ["--mcp"] } } }
+{ "mcpServers": { "motorhub": { "command": "C:/path/to/motorhub.exe", "args": ["--mcp"] } } }
 ```
+Up to v0.3.1 the program was called `motortown` (`motortown.exe`): after updating, change that path in your Claude
+config to the new file.
 Then drive and ask: "status", then "analyze my last 60 seconds".
 
 ### Claude's tools
@@ -158,7 +183,7 @@ status, live_snapshot, all_telemetry (every decoded field + enum/flag names), an
 mark_run(label, notes), list_runs(recording), compare_runs(a, b, recording_a, recording_b), laps,
 record(on), list_recordings.
 advise(goal): goal = race | street | offroad | trucking | towing. Gives Claude the current run's analysis
-and the matching rules from `bin/TUNING_GUIDE.md` (editable). Drive a few minutes first.
+and the matching rules from `app/src/TUNING_GUIDE.md` (editable). Drive a few minutes first.
 
 ## Recording sessions
 Press **Record** in the dashboard header (or ask Claude to record) to save the live telemetry to disk;
@@ -188,21 +213,24 @@ sends to the internet on its own.
 The **Guide** button at the top right opens this guide on GitHub in your browser.
 
 ## From source
-Python 3.10+ with a venv: `python3 -m venv venv && ./venv/bin/pip install -r requirements.txt`.
-Then start the app with `./MotorHub.sh` (Linux) or `MotorHub.bat` (Windows), or
-`./venv/bin/python bin/motortown.py` with the same arguments as the app.
-Tests: `./venv/bin/python bin/test_connector.py`. The code and its data files are in `bin/`.
+Python 3.10+ with a venv in the project folder: `python3 -m venv venv && ./venv/bin/pip install -r app/requirements.txt`
+(Windows: `python -m venv venv; venv\Scripts\pip install -r app\requirements.txt`).
+Then start it with `motorhub.pyw`, the same on Linux and Windows: `python3 motorhub.pyw` (Windows: double-click it, or
+`python motorhub.pyw`), with the same arguments as the app. It uses the `venv` by itself.
+Tests: `./venv/bin/python app/tests/test_connector.py`. The Python app is in `app/` (code and its data files in `app/src/`),
+the Rust HUD prototype in `hud/`.
 
 ## Build
-`pip install pyinstaller` in the venv, then `python bin/build.py 0.2.0` makes `dist/motortown` (or
-`dist/motortown.exe`) version 0.2.0 for the OS it runs on. The GitHub Actions workflow `build` makes
-both: push a tag like `v0.2.0` and the apps get version 0.2.0 from it, nothing to edit by hand. Builds
+`pip install pyinstaller` in the venv, then `python app/build.py 0.2.0` makes `dist/motorhub` (or
+`dist/motorhub.exe`) version 0.2.0 for the OS it runs on. The GitHub Actions workflow `build` makes
+both: push a tag like `v0.2.0` and the apps get version 0.2.0 from it, nothing to edit by hand (a suffix such as
+`v0.2.0-t`, for a test build, is kept; it never counts as newer than 0.2.0). Builds
 without a version (run from the Actions tab, or `build.py` alone) and running from source are `dev`:
 they skip the update check. Write the release notes as headings, bullets, **bold** and `code`: that is
 what the app's What's new window shows.
 
 ## Parts list
-`bin/parts.csv`: every part in the game (889, exported once from game build 26722054) with type, cost, mass,
+`app/src/parts.csv`: every part in the game (889, exported once from game build 26722054) with type, cost, mass,
 the stats it changes (`default -> part value`) and which vehicles it fits. Engine, transmission, tire,
 LSD and wheel rows keep their numbers in separate game assets, so they show only name/HP, cost and fit.
 The connector does not read installed parts: tell Claude what is on the car.

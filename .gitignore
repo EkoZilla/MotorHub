@@ -5,9 +5,11 @@ dist/
 *.spec
 .claude/
 MotorHub/
-bin/_version.py
+app/src/_version.py
 # loose files of older versions (moved into MotorHub/ at the next start)
 layouts.json
 settings.json
 recordings/
 dashboards/
+hud/target/
+localdocs/

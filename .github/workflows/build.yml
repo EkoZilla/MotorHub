@@ -12,16 +12,16 @@ jobs:
         os: [ubuntu-22.04, windows-latest]   # older Ubuntu = older glibc = runs on more Linux systems
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt pyinstaller
-      - run: python bin/test_connector.py
+      - run: pip install -r app/requirements.txt pyinstaller
+      - run: python app/tests/test_connector.py
         env:
           MT_DASH: "0"
-      - run: python bin/build.py   # version from the pushed tag (v0.2.0 -> 0.2.0), else "dev"
-      - uses: actions/upload-artifact@v4
+      - run: python app/build.py   # version from the pushed tag (v0.2.0 -> 0.2.0), else "dev"
+      - uses: actions/upload-artifact@v7
         with:
-          name: motortown-${{ runner.os }}
+          name: motorhub-${{ runner.os }}
           path: dist/*

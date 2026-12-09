@@ -19,7 +19,7 @@ from collections import deque
 import protocol
 
 try:
-    from _version import VERSION    # "0.2.0": written by bin/build.py from the release tag, only into the built app
+    from _version import VERSION    # "0.2.0": written by app/build.py from the release tag, only into the built app
 except ImportError:
     VERSION = "dev"                 # running from source, or a build without a tag
 KEEP_INTERVAL_S = 0.045      # ~20 Hz kept out of 60 Hz received
@@ -143,14 +143,15 @@ class Store:
             if self.paused:
                 return
             t = p["timestamp_us"] / 1e6
-            if self._last_kept_t is not None and 0 <= t - self._last_kept_t < KEEP_INTERVAL_S:
-                return
             if self._last_kept_t is not None and t < self._last_kept_t:
                 self._new_run(p, "auto: clock went backwards")
-            self._last_kept_t = t
             run = self._ensure_run(p)
+            lap = self._track_laps(p, run["id"])   # every packet: a lap ends at its packet, not at the next kept sample
+            if self._last_kept_t is not None and 0 <= t - self._last_kept_t < KEEP_INTERVAL_S:
+                return
+            self._last_kept_t = t
             s = self._compact(p, t, run["id"])
-            self._track_laps(p, s)
+            s["lap"] = lap
             self.samples.append(s)
             if self.rec:
                 try:
@@ -211,14 +212,14 @@ class Store:
             "w": w,
         }
 
-    def _track_laps(self, p, s):
+    def _track_laps(self, p, run_id):
+        """Records laps and attempts as they end; returns the sample's lap (None outside races)."""
         src = p["race_source"]
         if src == 0:
             self._last_elapsed = None
             self._finished = False
             self._cur_lap_key = None
-            return
-        run_id = s["run"]
+            return None
         if src == 1:
             key = p["lap_number"]
             if self._cur_lap_key is None:
@@ -232,14 +233,14 @@ class Store:
             if fin and not self._finished:
                 self._record_lap(run_id, key, self._lap_max, "event race final lap")
             self._finished = fin
-            s["lap"] = key
+            return key
         else:
             el = p["race_elapsed_s"]
             if self._last_elapsed is not None and el + 1.0 < self._last_elapsed:
                 self._record_lap(run_id, self._attempt, self._last_elapsed, "attempt")
                 self._attempt += 1
             self._last_elapsed = el
-            s["lap"] = self._attempt
+            return self._attempt
 
     def _record_lap(self, run_id, key, secs, kind):
         if secs and secs > 1:
@@ -285,7 +286,8 @@ class Store:
             p = self.latest
             if p is None:
                 return {"error": "no packets received yet"}
-            lay = self._cur_run["layout"] if self._cur_run else make_layout(p.get("wheels", []))
+            ws = p.get("wheels", [])   # the run's layout, unless the vehicle changed since (while paused, or between kept samples)
+            lay = self._cur_run["layout"] if self._cur_run and len(self._cur_run["layout"]["labels"]) == len(ws) else make_layout(ws)
             wheels = {}
             for i, w in enumerate(p.get("wheels", [])):
                 wheels[lay["labels"][i]] = {

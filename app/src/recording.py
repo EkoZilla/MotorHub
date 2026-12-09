@@ -5,7 +5,7 @@ One folder per recording, readable by people (spreadsheet, text editor) and by A
         session.json   what was recorded: runs, vehicles, wheels, laps, column meanings, a summary per run
         run01.csv      one row per sample (20 per second) of one run; one vehicle per run
 
-Default folder: recordings/ next to the program (motortown.exe), or ~/.local/share/MotorHub/recordings /
+Default folder: recordings/ next to the program (motorhub.exe), or ~/.local/share/MotorHub/recordings /
 %APPDATA%\\MotorHub\\recordings when that folder is read-only. MT_RECORD_DIR overrides it. Loaded recordings go through the same analysis as live data.
 """
 import csv
@@ -67,10 +67,10 @@ INTS = {"lap", "rpm", "max_rpm", "gear", "max_gear", "handbrake", "flags", "flag
 
 
 def app_dir():
-    """The folder the program lives in: next to motortown.exe / motortown, or the project folder (above bin/)."""
+    """The folder the program lives in: next to motorhub.exe / motorhub, or the project folder (above app/src/)."""
     if getattr(sys, "frozen", False):
         return os.path.dirname(os.path.abspath(sys.executable))
-    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 FOLDER = "MotorHub"     # every file the app writes lives in this folder
@@ -113,6 +113,15 @@ def default_dir():
     return os.environ.get("MT_RECORD_DIR") or os.path.join(data_dir(), "recordings")
 
 
+def write_json(path, doc, **kw):
+    """Write a JSON file in one go: a temp file of this thread first, then swapped in, so a crash or a save
+    at the same time (another thread, the overlay process) never leaves half a file."""
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(doc, f, **kw)
+    os.replace(tmp, path)
+
+
 def _num(v, d):
     return "" if v is None else (int(round(v)) if d == 0 else round(v, d))
 
@@ -124,9 +133,15 @@ class Recorder:
         self.store, self.root = store, root or default_dir()
         p = store.latest or {}
         tag = re.sub(r"[^A-Za-z0-9_-]+", "-", p.get("vehicle_key") or "")[:40]
-        self.name = time.strftime("%Y-%m-%d_%H%M%S") + (f"_{tag}" if tag else "")
-        self.dir = os.path.join(self.root, self.name)
-        os.makedirs(self.dir)
+        base, n = time.strftime("%Y-%m-%d_%H%M%S") + (f"_{tag}" if tag else ""), 1
+        while True:
+            self.name = base + (f"_{n}" if n > 1 else "")
+            self.dir = os.path.join(self.root, self.name)
+            try:
+                os.makedirs(self.dir)
+                break
+            except FileExistsError:   # another recording started in the same second (Record, Stop, Record; Claude's connector)
+                n += 1
         self.started, self.wall0 = time.strftime("%Y-%m-%d %H:%M:%S"), time.time()
         self.t0 = None
         self.files = {}          # run id -> [file, csv writer, samples]
@@ -181,10 +196,7 @@ class Recorder:
             "flag_bits": {"flags": {hex(k): v for k, v in protocol.FLAGS.items()},
                           "flags2": {hex(k): v for k, v in protocol.FLAGS2.items()}},
         }
-        tmp = os.path.join(self.dir, "session.json.tmp")
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(doc, fh, indent=2)
-        os.replace(tmp, os.path.join(self.dir, "session.json"))
+        write_json(os.path.join(self.dir, "session.json"), doc, indent=2)
 
     def close(self):
         """Called by Store.stop_recording with the store lock released."""
@@ -273,6 +285,9 @@ def load(d):
                 s["run"] = r["id"]
                 st.samples.append(s)
     st.samples = type(st.samples)(sorted(st.samples, key=lambda s: s["t"]), maxlen=st.samples.maxlen)
-    with _cache_lock:
+    with _cache_lock:   # the newest two (Compare needs two): an hour of samples is ~180 MB
+        _cache.pop(d, None)
+        while len(_cache) >= 2:
+            _cache.pop(next(iter(_cache)))
         _cache[d] = (stamp, st)
     return st

@@ -50,30 +50,12 @@ body{margin:0;height:100vh;display:flex;align-items:center;justify-content:cente
 #laps{display:grid;grid-template-columns:auto auto;gap:.1rem .5rem;font:600 .5rem var(--mono);align-items:baseline}
 #laps span{color:var(--dim);font-size:.42rem}#laps .best{color:#c084fc}
 #wait{font:600 .6rem system-ui,sans-serif;color:var(--dim)}
-/* unlocked: a small bar to pick, lock, reset or close; locked: clicks go through to the game */
-/* the same Strip look as the dashboard: dark glass, faint white lines, round buttons, white for the main one */
-#bar{display:none;position:absolute;z-index:2;top:.15rem;left:2%;gap:.5em;align-items:center;padding:.25em .35em .25em .8em;
-  font:600 max(.5rem,12px) system-ui,sans-serif;background:rgba(6,9,16,.92);border:1px solid rgba(255,255,255,.22);border-radius:99px}
-body.unlocked #bar{display:flex}
+/* unlocked: an outline shows the window to move and resize; locked: clicks go through to the game */
 /* Windows: the unlocked HUD has no frame (else it can't be see-through): drag it anywhere, size it by this corner */
 #grip{display:none;position:fixed;right:0;bottom:0;z-index:3;width:.9rem;height:.9rem;cursor:nwse-resize;
   background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.55) 50% 60%,transparent 60% 70%,rgba(255,255,255,.55) 70% 80%,transparent 80%)}
 body.unlocked.grip #grip{display:block}
 body.unlocked{outline:1px solid rgba(255,255,255,.16);outline-offset:-1px}
-#bar span,#bar label{color:rgba(225,232,245,.8)}   /* readable over any game: at least 12px, full-strength text */
-#bar button,#bar select,#pieces summary{font:inherit;padding:.2em .9em;border-radius:99px;border:1px solid rgba(255,255,255,.35);
-  background:rgba(255,255,255,.06);color:var(--txt);cursor:pointer}
-#bar button:hover,#bar select:hover,#pieces summary:hover{border-color:var(--txt);background:rgba(255,255,255,.16)}
-#bar #lock{background:var(--txt);border-color:var(--txt);color:#06080d}
-#bar select option{background:#0b0f18;color:var(--txt)}
-#bar button:focus-visible,#bar select:focus-visible,#pieces summary:focus-visible{outline:2px solid var(--txt);outline-offset:1px}
-#pieces{position:relative}
-#pieces summary{list-style:none}
-#pieces summary::-webkit-details-marker{display:none}
-#pieces div{position:absolute;top:calc(100% + .2rem);left:0;display:grid;grid-template-columns:auto auto;gap:.12rem .6rem;padding:.25rem .4rem;white-space:nowrap;
-  background:rgba(6,9,16,.95);border:1px solid rgba(255,255,255,.1);border-radius:.3rem}
-#pieces label{display:flex;align-items:center;gap:.2rem;color:var(--txt);cursor:pointer}
-#pieces input{width:1em;height:1em;margin:0;accent-color:var(--txt)}
 /* a dashboard instead of the HUD */
 #dash{display:none;position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent}
 body.dash #hud{display:none}body.dash #dash{display:block}
@@ -81,12 +63,9 @@ body.dash #hud{display:none}body.dash #dash{display:block}
 </style>
 </head>
 <body>
-<div id="bar"><label for="pick">Show</label><select id="pick" title="What the overlay shows: the HUD, or one of your dashboards"><option value="">HUD</option></select>
-<details id="pieces"><summary title="Choose what the HUD shows">Pieces</summary><div></div></details>
-<span id="how">Move and resize the window, then lock. Ctrl+Shift+O locks and unlocks.</span><button id="lock">Lock</button><button id="reset" title="Put the overlay back to its first place and size, showing the HUD">Reset</button><button id="close">Close</button></div>
 <div id="hud" class="wait">
   <div id="wait">Waiting for the game&hellip;</div>
-  <div id="none" hidden>Nothing picked: unlock the overlay and open Pieces.</div>
+  <div id="none" hidden>Nothing picked: choose pieces in MotorHub under Overlay.</div>
     <div class="it" id="tires" title="Tires: colour is temperature, number is tread left"></div>
     <div class="arc it" id="fuelg"><svg viewBox="0 0 40 24"><path class="bg" d="M4 22a16 16 0 0 1 32 0" pathLength="100"/><path class="val" d="M4 22a16 16 0 0 1 32 0" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><em id="fuel">-</em><small>FUEL L</small></div>
     <div class="lamps it" id="lampsL"><span id="labs">ABS</span><span id="ltc">TC</span><span id="lhb" class="red">P</span><span id="llim">LIM</span></div>
@@ -104,7 +83,11 @@ body.dash #hud{display:none}body.dash #dash{display:block}
 <script src="/tires.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-const lap = s => s == null || s <= 0 ? '-' : `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+const lap = s => {
+  if (s == null || s <= 0) return '-';
+  s = Math.round(s * 10) / 10;   // first: 119.97 is 2:00.0, not 1:60.0
+  return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+};
 const arc = (id, f) => $(id).querySelector('.val').style.strokeDashoffset = 100 - 100 * Math.max(0, Math.min(1, f || 0));
 const lamp = (id, on) => $(id).classList.toggle('on', !!on);
 
@@ -138,51 +121,29 @@ async function poll() {
 let shown = null;
 function show(id) {   // '' = the HUD, else a dashboard (the dashboard page in its see-through view mode)
   if (id === shown) return;
-  shown = id; $('pick').value = id;
+  shown = id;
   document.body.classList.toggle('dash', !!id);
   $('dash').src = id ? '/?view=' + encodeURIComponent(id) : 'about:blank';
 }
-async function pages() {   // the picker lists every dashboard, yours included
-  try {
-    const d = await (await fetch('/api/layouts')).json();
-    const list = (d.pages || []).length ? d.pages : [{id: 'cockpit', name: 'Cockpit'}, {id: 'tunes', name: 'Tunes'}, {id: 'stats', name: 'Stats'}];
-    const keep = $('pick').value;
-    $('pick').innerHTML = '<option value="">HUD</option>' + list.map(p => {
-      const o = document.createElement('option'); o.value = p.id; o.textContent = p.name; return o.outerHTML; }).join('');
-    $('pick').value = keep;
-  } catch (e) {}
-}
 const act = (cmd, extra) => fetch('/api/app', {method: 'POST', headers: {'Content-Type': 'application/json'},
   body: JSON.stringify({do: 'overlay', cmd, ...extra})}).then(mode);
-$('pick').onchange = () => act('page', {page: $('pick').value});
-// the Pieces list: what the HUD shows; switched-off pieces are kept in the app's settings
-const ITEMS = [['tires', 'Tires'], ['fuelg', 'Fuel'], ['lampsL', 'ABS, TC, P, LIM'], ['mid', 'Speed and gear'],
-               ['laps', 'Lap times'], ['lampsR', 'Hot, shift'], ['boostg', 'Boost']];
-$('pieces').lastElementChild.innerHTML = ITEMS.map(([id, name]) => `<label><input type="checkbox" value="${id}" checked>${name}</label>`).join('');
-const boxes = [...$('pieces').querySelectorAll('input')];
-let hiddenNow = '[]', sending = Promise.resolve(), queued = 0;   // Pieces saves go one at a time, in click order
+// HUD pieces switched off in MotorHub (Overlay in its side menu), kept in the app's settings
+const PIECES = [...document.querySelectorAll('#hud .it')];   // their ids are the names in OV_PIECES (dashboard.html)
+let hiddenNow = '[]';
 function hidePieces(off) {
   hiddenNow = JSON.stringify(off);
-  for (const b of boxes) { b.checked = !off.includes(b.value); $(b.value).classList.toggle('off', !b.checked); }
-  $('none').hidden = boxes.some(b => b.checked);
+  for (const el of PIECES) el.classList.toggle('off', off.includes(el.id));
+  $('none').hidden = PIECES.some(el => !off.includes(el.id));
 }
-for (const b of boxes) b.onchange = () => {
-  const off = boxes.filter(x => !x.checked).map(x => x.value);
-  hidePieces(off); queued++;
-  sending = sending.then(() => act('hide', {hide: off})).catch(() => {}).then(() => queued--);
-};
 async function mode() {   // locked or not, what to show and which pieces, from the app
   try {
     const o = (await (await fetch('/api/app')).json()).overlay || {};
-    if (!queued && JSON.stringify(o.hide || []) !== hiddenNow) hidePieces(o.hide || []);   // not while a click is being saved
-    if (o.locked) $('pieces').open = false;
-    if (!o.locked && !document.body.classList.contains('unlocked')) pages();   // just unlocked: dashboards may have changed
+    if (JSON.stringify(o.hide || []) !== hiddenNow) hidePieces(o.hide || []);
     document.body.classList.toggle('unlocked', !o.locked); document.body.classList.toggle('grip', !!o.grip);
     show(o.page || '');
   } catch (e) {}
 }
 const modeLoop = () => mode().then(() => setTimeout(modeLoop, 1000));
-$('lock').onclick = () => act('lock');
 $('grip').onpointerdown = e => {   // the window grows with the pointer; screen coordinates stay put while it does
   e.preventDefault(); e.stopPropagation(); $('grip').setPointerCapture(e.pointerId);
   const x0 = e.screenX, y0 = e.screenY, w0 = innerWidth, h0 = innerHeight;
@@ -194,11 +155,7 @@ $('grip').onpointerdown = e => {   // the window grows with the pointer; screen 
   };
   $('grip').onpointerup = () => { $('grip').onpointermove = null; };
 };
-$('close').onclick = () => act('close');
-$('reset').onclick = () => {
-  if (confirm('Reset the overlay? It goes back to its first place and size along the bottom of the screen, shows the HUD again with all its pieces.')) act('reset');
-};
-pages().then(() => { poll(); modeLoop(); });
+poll(); modeLoop();
 </script>
 </body>
 </html>

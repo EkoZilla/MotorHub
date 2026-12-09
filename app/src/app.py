@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-"""The app: what `motortown` with no arguments opens. Receives telemetry and shows the dashboard in its own window.
+"""The app: what `motorhub` with no arguments opens. Receives telemetry and shows the dashboard in its own window.
 
 Windows: pywebview (Edge WebView2, part of Windows 10/11). Linux: the system's GTK + WebKitGTK through ctypes,
 so nothing is bundled. No web view available: opens the normal browser instead.
@@ -27,12 +26,13 @@ import urllib.request
 import webbrowser
 
 import dashboard
+import ingame
 import recording
 import store as S
 
 WIN = os.name == "nt"
 # how to run this program again with other arguments: the built app is one executable
-SELF = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "motortown.py")]
+SELF = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.join(recording.app_dir(), "motorhub.pyw")]
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if WIN else 0
 CLAUDE_UDP = 33331          # the app forwards every packet here for Claude's own connector
 TERMINALS = (["konsole", "--nofork", "-e"], ["xterm", "-e"], ["gnome-terminal", "--wait", "--"])
@@ -74,10 +74,7 @@ def save_settings(**kw):
     with _settings_lock:
         d = recording.data_dir()
         os.makedirs(d, exist_ok=True)
-        tmp = os.path.join(d, f"{SETTINGS}.{os.getpid()}.{threading.get_ident()}.tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({**load_settings(), **kw}, f, indent=1)
-        os.replace(tmp, os.path.join(d, SETTINGS))
+        recording.write_json(os.path.join(d, SETTINGS), {**load_settings(), **kw}, indent=1)
 
 
 def lan_ip():
@@ -206,20 +203,162 @@ def check_update():
         checked = True
 
 
-def claude_cmd():
-    """Command that opens a terminal running Claude Code with the connector loaded, or an error text."""
-    if not shutil.which("claude"):
+def claude_setup():
+    """claude's path and the config of Claude's own MotorHub connector, or an error text."""
+    exe = shutil.which("claude")
+    if not exe:
         return "Claude Code (claude) is not installed or not on PATH."
     if not getattr(sys, "frozen", False) and importlib.util.find_spec("mcp") is None:   # Claude's connector runs on this same Python
-        return "Claude's connector needs the mcp package: pip install -r requirements.txt"
-    cfg = os.path.join(tempfile.gettempdir(), "motortown-mcp.json")
+        return "Claude's connector needs the mcp package: pip install -r app/requirements.txt"
+    # Linux: the user's own folder (/tmp is shared: another account could own or change the file). Windows: its temp
+    # folder, per user already; MotorHub's folder can be anywhere, and an & in its name splits the cmd /c line
+    d = tempfile.gettempdir() if WIN else recording.data_dir()
+    os.makedirs(d, exist_ok=True)
+    cfg = os.path.join(d, "motorhub-mcp.json")
     with open(cfg, "w", encoding="utf-8") as f:   # Claude's connector gets forwarded packets and serves no dashboard
-        json.dump({"mcpServers": {"motortown": {"command": SELF[0], "args": SELF[1:] + ["--mcp"],
+        json.dump({"mcpServers": {"motorhub": {"command": SELF[0], "args": SELF[1:] + ["--mcp"],
                                                 "env": {"MT_PORT": str(CLAUDE_UDP), "MT_DASH": "0"}}}}, f)
+    return exe, cfg
+
+
+def claude_cmd():
+    """Command that opens a terminal running Claude Code with the connector loaded, or an error text."""
+    r = claude_setup()
+    if isinstance(r, str):
+        return r
+    cfg = r[1]
     if WIN:
         return ["cmd", "/c", "claude", "--mcp-config", cfg]
     term = next((t for t in TERMINALS if shutil.which(t[0])), None)
     return term + ["claude", "--mcp-config", cfg] if term else "No terminal found (konsole, xterm, gnome-terminal)."
+
+
+CHAT_PROMPT = ("You run inside MotorHub's Claude page, next to the user's Motor Town dashboard. The motorhub tools read "
+               "the game's live telemetry and saved recordings. Answer briefly, in plain words.")
+chat = None                # Claude page: one `claude -p` process kept open, a turn per message (stream-json on stdin/stdout)
+chat_items, chat_session, chat_busy = [], None, False
+CHATS = "chats.json"       # the Claude page's past chats: [{id (claude's session), title, at, items}], newest first
+CHATS_KEEP = 50
+_chats_lock = threading.Lock()
+
+
+def load_chats():
+    try:
+        with open(os.path.join(recording.data_dir(), CHATS), encoding="utf-8") as f:
+            d = json.load(f)
+        return [c for c in d if isinstance(c, dict) and c.get("id")] if isinstance(d, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def save_chat():
+    """Keeps the open chat in chats.json (after each answer, and before another one is opened), so it can be reopened."""
+    sid, items = chat_session, list(chat_items)
+    first = next((i["text"] for i in items if i["role"] == "you"), "")
+    if not sid or not first:
+        return
+    with _chats_lock:
+        old = load_chats()
+        title = next((c["title"] for c in old if c["id"] == sid), " ".join(first.split())[:60])
+        chats = [{"id": sid, "title": title, "at": time.time(), "items": items[-400:]}] + [c for c in old if c["id"] != sid]
+        d = recording.data_dir()
+        os.makedirs(d, exist_ok=True)
+        recording.write_json(os.path.join(d, CHATS), chats[:CHATS_KEEP])
+
+
+def chat_add(role, text):
+    chat_items.append({"role": role, "text": text})
+
+
+def chat_read(proc):
+    """Claude's answers, as its stream-json events arrive: text, the tools it used, the end of each turn."""
+    global chat_session, chat_busy
+    other = []   # lines that aren't events: claude's own errors (not logged in, bad option)
+    for line in proc.stdout:
+        if proc is not chat:   # stopped (New chat, Stop, another chat opened): its last lines belong to no chat now
+            continue
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            other = (other + [line.strip()])[-5:]
+            continue
+        if not isinstance(ev, dict):
+            continue
+        t = ev.get("type")
+        if t == "system" and ev.get("subtype") == "init":
+            chat_session = ev.get("session_id") or chat_session
+            if any(m.get("name") == "motorhub" and m.get("status") != "connected" for m in ev.get("mcp_servers") or []):
+                chat_add("error", "MotorHub's connector didn't start for Claude, so it can't read the telemetry.")
+        elif t == "assistant":
+            for b in (ev.get("message") or {}).get("content") or []:
+                if b.get("type") == "text" and (b.get("text") or "").strip():
+                    chat_add("claude", b["text"])
+                elif b.get("type") == "tool_use":
+                    chat_add("tool", str(b.get("name") or "").replace("mcp__motorhub__", ""))
+        elif t == "result":
+            chat_session = ev.get("session_id") or chat_session
+            if ev.get("is_error"):
+                chat_add("error", str(ev.get("result") or ev.get("subtype") or "Claude stopped with an error.")[:2000])
+            chat_busy = False
+            save_chat()
+    proc.wait()
+    if chat_busy and proc is chat:
+        chat_add("error", "\n".join(x for x in other if x)[-2000:] or f"Claude stopped (exit code {proc.returncode}).")
+        chat_busy = False
+    S.log("Claude page: claude exited with", proc.returncode)
+
+
+def chat_action(do, body):
+    """The Claude page: send a message, read what came since, stop the answer, start over."""
+    global chat, chat_session, chat_busy
+    if do == "chat_poll":
+        since = (body or {}).get("since")
+        since = since if isinstance(since, int) and 0 <= since <= len(chat_items) else 0
+        return {"ok": True, "busy": chat_busy, "n": len(chat_items), "items": chat_items[since:], "id": chat_session}
+    if do == "chat_list":
+        return {"ok": True, "chats": [{"id": c["id"], "title": c.get("title") or "Chat", "at": c.get("at")} for c in load_chats()]}
+    if do in ("chat_stop", "chat_new", "chat_open"):
+        kill(chat)
+        chat, chat_busy = None, False
+        if do == "chat_stop":
+            chat_add("note", "Stopped.")
+            return {"ok": True}
+        save_chat()
+        old = next((c for c in load_chats() if c["id"] == (body or {}).get("id")), None) if do == "chat_open" else None
+        if do == "chat_open" and not old:
+            return {"ok": False, "message": "That chat is no longer saved."}
+        chat_items[:] = old["items"] if old else []
+        chat_session = old["id"] if old else None   # the next message goes on with it (--resume)
+        return {"ok": True}
+    text = str((body or {}).get("text") or "").strip()[:8000]
+    if not text:
+        return {"ok": False, "message": "Type a question first."}
+    if chat_busy:
+        return {"ok": False, "message": "Claude is still answering."}
+    if running(claude):
+        return {"ok": False, "message": "Claude is open in a terminal: close it first. The two can't share the telemetry."}
+    if not running(chat):
+        r = claude_setup()
+        if isinstance(r, str):
+            return {"ok": False, "message": r}
+        cmd = [r[0], "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+               "--mcp-config", r[1], "--strict-mcp-config", "--allowedTools", "mcp__motorhub", "--append-system-prompt", CHAT_PROMPT]
+        if chat_session:   # after Stop or a crash: the same conversation goes on
+            cmd += ["--resume", chat_session]
+        chat = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                encoding="utf-8", errors="replace", cwd=recording.data_dir(),
+                                start_new_session=not WIN, creationflags=NO_WINDOW)
+        store.receiver.forward = ("127.0.0.1", CLAUDE_UDP)
+        threading.Thread(target=chat_read, args=(chat,), daemon=True).start()
+    chat_add("you", text)
+    chat_busy = True
+    try:
+        chat.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n")
+        chat.stdin.flush()
+    except OSError as e:
+        chat_busy = False
+        return {"ok": False, "message": f"Claude is not answering: {e}"}
+    return {"ok": True}
 
 
 def running(proc):
@@ -241,6 +380,7 @@ def kill(proc):
 def cleanup():
     kill(sim)
     kill(claude)
+    kill(chat)
     kill(None if WIN else hud)
 
 
@@ -306,14 +446,14 @@ def overlay(cmd, body=None):
             win_hud(True)
         return {"ok": True, "message": f"Overlay locked: clicks go to the game. Unlock it with {HOTKEY} or from the App menu."}
     if up and not hud_locked:
-        return {"ok": True, "message": "The overlay is open: move it, then press Lock on it."}
+        return {"ok": True, "message": f"The overlay is open: move it, then lock it with {HOTKEY} or here."}
     hud_open, hud_locked = True, False
     if WIN:
         win_hud(False)
     elif not up:   # own process on X11 (XWayland on a Wayland desktop): there "always on top" works, as for the game
         env = dict(os.environ, GDK_BACKEND="x11") if os.environ.get("DISPLAY") else None
         hud = subprocess.Popen(SELF + ["--overlay"], env=env, start_new_session=True)
-    return {"ok": True, "message": "Overlay open: move and resize it over the game, then press Lock on it. "
+    return {"ok": True, "message": f"Overlay open: move and resize it over the game, then lock it with {HOTKEY} or here. "
                                    "The game must run windowed or borderless, not fullscreen."}
 
 
@@ -408,7 +548,7 @@ def action(do, body=None):
     global sim, claude, updated
     if do == "folder":            # show the MotorHub folder (or dashboards/, logs/) in the file manager
         sub = (body or {}).get("sub") or ""
-        if sub not in ("", dashboard.EXPORTS, "logs"):
+        if sub not in ("", dashboard.EXPORTS, "logs", "mod"):
             raise ValueError(f"unknown folder {sub!r}")
         d = os.path.join(recording.data_dir(), sub)
         os.makedirs(d, exist_ok=True)
@@ -425,9 +565,13 @@ def action(do, body=None):
         sim = subprocess.Popen(SELF + ["--simulate", "--port", os.environ.get("MT_PORT", "33330"), "--seconds", "60"],
                                start_new_session=not WIN, creationflags=NO_WINDOW)
         return {"ok": True, "message": "Sending 60 s of test data (not real game data)."}
+    if isinstance(do, str) and do.startswith("chat"):
+        return chat_action(do, body)
     if do == "claude":
         if running(claude):
             return {"ok": True, "message": "Claude is already open."}
+        if running(chat):
+            return {"ok": False, "message": "Claude is open in MotorHub's Claude page: press New chat there first. The two can't share the telemetry."}
         cmd = claude_cmd()
         if isinstance(cmd, str):
             return {"ok": False, "message": cmd}
@@ -438,6 +582,8 @@ def action(do, body=None):
         return {"ok": True, "message": "Claude opened in a terminal window."}
     if do == "overlay":
         return overlay((body or {}).get("cmd"), body)
+    if do == "ingame":            # Overlay > In the game: UE4SS + MotorHub's mod that hides the game's own HUD
+        return ingame.action(body or {}, load_settings(), save_settings, tls)
     if do == "seen_updated":
         save_settings(version=S.VERSION)
         updated = None
@@ -512,7 +658,8 @@ def gtk_libs():
         return None
     for f in (gtk.gtk_window_new, wk.webkit_web_view_new, gtk.gtk_widget_get_screen, gtk.gdk_screen_get_rgba_visual,
               gtk.cairo_region_create, gtk.gdk_display_get_default, gtk.gdk_display_get_primary_monitor,
-              gtk.gdk_display_get_monitor):
+              gtk.gdk_display_get_monitor, gtk.gtk_settings_get_default, gtk.gtk_css_provider_new, gtk.gdk_screen_get_default,
+              gtk.gtk_header_bar_new):
         f.restype = ctypes.c_void_p
     return gtk, wk, gobj
 
@@ -528,6 +675,25 @@ def window_size():
         return WINDOW
 
 
+TITLEBAR = "#0c1019"       # the title bar's colour: the dashboard header's, so the two read as one bar
+
+
+def gtk_titlebar(gtk, gobj, win):
+    """Linux: the window's own dark title bar (a GTK header bar) in place of the desktop's light or grey one."""
+    gobj.g_object_set(ctypes.c_void_p(gtk.gtk_settings_get_default()), b"gtk-application-prefer-dark-theme", 1, None)
+    css = (f"headerbar{{background:{TITLEBAR};border:0;box-shadow:none;min-height:30px;padding:0 4px}}"
+           "headerbar .title{color:rgba(225,232,245,.55);font-weight:600;font-size:90%}"
+           "headerbar button{color:#c9d3e6;background:none;border:0;box-shadow:none;min-height:22px;min-width:22px;padding:2px}"
+           "headerbar button:hover{background:rgba(255,255,255,.08)}").encode()
+    prov = ctypes.c_void_p(gtk.gtk_css_provider_new())
+    gtk.gtk_css_provider_load_from_data(prov, css, len(css), None)
+    gtk.gtk_style_context_add_provider_for_screen(ctypes.c_void_p(gtk.gdk_screen_get_default()), prov, 800)   # USER: above the theme
+    bar = ctypes.c_void_p(gtk.gtk_header_bar_new())
+    gtk.gtk_header_bar_set_show_close_button(bar, 1)
+    gtk.gtk_window_set_titlebar(win, bar)
+    gtk.gtk_window_set_icon_from_file(win, S.resource("icon.png").encode(), None)
+
+
 def gtk_window(url):
     """Linux: a GTK window with a WebKit view, through the system libraries. False if they are missing."""
     libs = gtk_libs()
@@ -535,6 +701,7 @@ def gtk_window(url):
         return False
     gtk, wk, gobj = libs
     win, view = ctypes.c_void_p(gtk.gtk_window_new(0)), ctypes.c_void_p(wk.webkit_web_view_new())
+    gtk_titlebar(gtk, gobj, win)
     gtk.gtk_window_set_title(win, b"MotorHub")
     gtk.gtk_window_set_default_size(win, *window_size())
     gtk.gtk_container_add(win, view)
@@ -630,7 +797,7 @@ def post_app(body):
 
 
 def overlay_main():
-    """Linux HUD process (motortown --overlay, started by the app): a transparent window kept above the game.
+    """Linux HUD process (motorhub --overlay, started by the app): a transparent window kept above the game.
     Follows the app's overlay state: unlocked has a title bar to move and resize it; locked has none and
     lets clicks through. Closes when the app closes it or is gone. Position and size are kept in settings.json."""
     libs = gtk_libs()
@@ -736,11 +903,31 @@ def webview_window(url):
         global save_main
         win.events.closing += closing
         save_main = closing
+        threading.Thread(target=win_titlebar, args=(win,), daemon=True).start()
         webview.start()
         return True
     except Exception as e:
         S.log("no app window:", repr(e))
         return False
+
+
+def win_titlebar(w):
+    """Windows: a dark title bar in the dashboard header's colour (Windows 11; Windows 10 gets its dark one) and the
+    MotorHub icon (pywebview takes the exe's: python.exe's when run from source)."""
+    try:
+        if not w.events.shown.wait(20):
+            return
+        from System import Action
+        from System.Drawing import Icon
+        f = w.native
+        h = ctypes.c_void_p(f.Handle.ToInt64())
+        bgr = lambda c: ctypes.c_int(int(c[5:7] + c[3:5] + c[1:3], 16))   # #rrggbb -> COLORREF 0x00bbggrr
+        dwm = ctypes.WinDLL("dwmapi")
+        for attr, val in ((20, ctypes.c_int(1)), (35, bgr(TITLEBAR)), (34, bgr(TITLEBAR)), (36, bgr("#c9d3e6"))):
+            dwm.DwmSetWindowAttribute(h, attr, ctypes.byref(val), 4)   # dark mode, caption, border, title text
+        f.Invoke(Action(lambda: setattr(f, "Icon", Icon(S.resource("icon.ico")))))
+    except Exception as e:   # no .NET or an old Windows: the window works, just with the default title bar
+        S.log(f"app window: title bar not changed: {e!r}")
 
 
 def main():
@@ -771,6 +958,7 @@ def main():
             threading.Thread(target=win_hotkey, daemon=True).start()
         note_version()
         threading.Thread(target=check_update, daemon=True).start()
+        threading.Thread(target=ingame.feed, args=(store, load_settings), daemon=True, name="ingame feed").start()   # live.txt for the in-game mod
         if not dashboard.start(store):
             sys.exit("The dashboard port is taken by another program.")
     if (webview_window if WIN else gtk_window)(URL):

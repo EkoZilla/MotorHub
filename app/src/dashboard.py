@@ -1,6 +1,6 @@
 """Local web dashboard for the Motor Town telemetry store.
 
-Embedded in server.py, or standalone (no Claude): python motortown.py --dashboard
+Embedded in server.py, or standalone (no Claude): motorhub --dashboard
 Port MT_DASH_PORT (default 8765); UDP settings as in store.from_env.
 Binds to 127.0.0.1 only. Nothing leaves your machine.
 """
@@ -17,7 +17,7 @@ import recording
 import store as S
 
 ALLOWED_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
-_save_lock = threading.Lock()     # saves can arrive in parallel; they share one temp file
+_save_lock = threading.Lock()     # saves can arrive in parallel: one at a time
 EXPORTS = "dashboards"           # exported dashboards, files to share, in the same folder
 LAYOUTS = "layouts.json"          # the user's dashboard pages and panel positions, next to the program (recording.data_dir())
 
@@ -35,11 +35,8 @@ def save_layouts(doc):
         raise ValueError("layouts must be an object with a pages list")
     d = recording.data_dir()
     os.makedirs(d, exist_ok=True)
-    tmp = os.path.join(d, LAYOUTS + ".tmp")
     with _save_lock:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(doc, f, indent=1)
-        os.replace(tmp, os.path.join(d, LAYOUTS))
+        recording.write_json(os.path.join(d, LAYOUTS), doc, indent=1)
 
 
 def tilde(path):
@@ -108,6 +105,9 @@ def make_handler(store):
                 if u.path == "/overlay":
                     with open(S.resource("overlay.html"), "rb") as f:
                         return self._send(200, f.read(), "text/html")
+                if u.path == "/icon.svg":   # the app icon, also the tab's
+                    with open(S.resource("icon.svg"), "rb") as f:
+                        return self._send(200, f.read(), "image/svg+xml")
                 if u.path == "/tires.js":   # tire colours, shared by both pages
                     with open(S.resource("tires.js"), "rb") as f:
                         return self._send(200, f.read(), "text/javascript")
@@ -163,14 +163,15 @@ def make_handler(store):
                 return self._send(500, {"error": repr(e)})
 
         def do_POST(self):
-            # JSON content-type forces a CORS preflight, so other websites can't POST here.
-            if not self._host_ok() or "application/json" not in self.headers.get("Content-Type", ""):
+            # JSON content-type forces a CORS preflight, so other websites can't POST here. The exact type:
+            # "text/plain; x=application/json" needs no preflight, so a check for the words would let them in.
+            if not self._host_ok() or self.headers.get_content_type() != "application/json":
                 return self._send(403, {"error": "forbidden"})
             path = urlparse(self.path).path
             if path not in ("/api/mark", "/api/record", "/api/layouts", "/api/app", "/api/export", "/api/log"):
                 return self._send(404, {"error": "not found"})
             try:
-                n = min(int(self.headers.get("Content-Length", "0")), 262144 if path in ("/api/layouts", "/api/export") else 4096)
+                n = min(int(self.headers.get("Content-Length", "0")), 262144 if path in ("/api/layouts", "/api/export", "/api/app") else 4096)   # app: chat messages
                 body = json.loads(self.rfile.read(n) or b"{}")
                 if path == "/api/layouts":
                     save_layouts(body)
