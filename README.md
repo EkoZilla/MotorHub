@@ -55,12 +55,6 @@ for a browser). Claude connects through MCP (Model Context Protocol) using the s
 **MotorHub's HUD inside the game** (real game, Windows)
 ![MotorHub's HUD band at the bottom of the game: tires, fuel, lamps, speed and gear with the rev bar, lap times, damage icons, boost; the restyled minimap](docs/screenshots/ingame-hud.png)
 
-**Any wheel count: a simulated semi with ten wheels and a trailer**
-![Dashboard with a simulated semi: ten wheels on three axles with dual rear wheels, scaled to fit the Tires panel](docs/screenshots/semi.png)
-
-**Tunes dashboard: setup A/B and analysis**
-![Tunes dashboard: runs labelled stock and softer rear springs, their comparison, and the analysis](docs/screenshots/analysis.png)
-
 </details>
 
 ## Quick setup
