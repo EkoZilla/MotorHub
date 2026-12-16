@@ -13,7 +13,7 @@ import os
 import re
 import sys
 
-DATA = ("dashboard.html", "overlay.html", "tires.js", "TUNING_GUIDE.md", "parts.csv", "icon.svg", "icon.png", "icon.ico", "ingame")   # ingame: a folder
+DATA = ("dashboard.html", "overlay.html", "tires.js", "TUNING_GUIDE.md", "icon.svg", "icon.png", "icon.ico", "ingame")   # ingame: a folder
 HERE = os.path.dirname(os.path.abspath(__file__))              # app/; PyInstaller reads paths relative to the spec, so all absolute
 ROOT = os.path.dirname(HERE)
 SRC = os.path.join(HERE, "src")

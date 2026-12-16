@@ -91,6 +91,7 @@ const lap = s => {
 const arc = (id, f) => $(id).querySelector('.val').style.strokeDashoffset = 100 - 100 * Math.max(0, Math.min(1, f || 0));
 const lamp = (id, on) => $(id).classList.toggle('on', !!on);
 
+const txt = (id, s) => { s = String(s); if ($(id).textContent !== s) $(id).textContent = s; };   // only on change: a write costs a layout pass
 function render(snap) {
   const live = snap && !snap.error;
   $('hud').classList.toggle('wait', !live);
@@ -98,25 +99,37 @@ function render(snap) {
   const f = snap.max_rpm ? snap.rpm / snap.max_rpm : 0, g = snap.gear;
   $('rev').firstElementChild.style.width = Math.min(100, f * 100) + '%';
   $('rev').classList.toggle('hi', f > .8); $('rev').classList.toggle('shift', f > .95);
-  $('gear').textContent = g < 0 ? 'R' : g === 0 ? 'N' : g;
+  txt('gear', g < 0 ? 'R' : g === 0 ? 'N' : g);
   $('gear').classList.toggle('shift', f > .95);
-  $('spd').textContent = Math.round(snap.speed_kmh);
-  $('rpm').textContent = Math.round(snap.rpm) + ' rpm';
+  txt('spd', Math.round(snap.speed_kmh));
+  txt('rpm', Math.round(snap.rpm) + ' rpm');
   const a = snap.aids || {};
   lamp('labs', a.abs); lamp('ltc', a.tc); lamp('lhb', a.handbrake); lamp('llim', a.limiter); lamp('lhot', a.overheat); lamp('lshift', f > .95);
   const ff = snap.fuel_cap_l ? snap.fuel_l / snap.fuel_cap_l : 0;
   arc('fuelg', ff); $('fuelg').classList.toggle('lo', snap.fuel_cap_l && ff < .12);
-  $('fuel').textContent = snap.fuel_l == null ? '-' : Math.round(snap.fuel_l);
-  arc('boostg', (snap.boost_bar || 0) / 2); $('boost').textContent = snap.boost_bar == null ? '-' : snap.boost_bar.toFixed(1);
+  txt('fuel', snap.fuel_l == null ? '-' : Math.round(snap.fuel_l));
+  arc('boostg', (snap.boost_bar || 0) / 2); txt('boost', snap.boost_bar == null ? '-' : snap.boost_bar.toFixed(1));
   const r = snap.race || {};
-  $('cur').textContent = lap(r.lap_time_s); $('last').textContent = lap(r.last_lap_s); $('best').textContent = lap(r.best_lap_s);
+  txt('cur', lap(r.lap_time_s)); txt('last', lap(r.last_lap_s)); txt('best', lap(r.best_lap_s));
   const w = Object.entries(snap.wheels || {}).slice(0, 4);   // a truck's first axles; the dashboards show all of them
-  $('tires').innerHTML = w.map(([k, t]) => `<i style="background-color:${tireCol(t.tire_c, t.surface)}" title="${k} ${Math.round(t.tire_c)} °C">` +
+  const tires = w.map(([k, t]) => `<i style="background-color:${tireCol(t.tire_c, t.surface)}" title="${k} ${Math.round(t.tire_c)} °C">` +
     `<b>${Math.round(100 * (1 - (t.tire_dmg || 0)))}</b></i>`).join('');
+  if ($('tires')._h !== tires) $('tires').innerHTML = $('tires')._h = tires;
 }
-async function poll() {
-  try { render((await (await fetch('/api/live')).json()).snap); } catch (e) { render(null); }
+function onLive(j) { if (j.status.packets_ok !== poll.k || !j.snap) { poll.k = j.status.packets_ok; render(j.snap); } }   // no new packet: nothing to redraw
+async function poll() {   // only if the push stream can't open
+  try { onLive(await (await fetch('/api/live')).json()); }
+  catch (e) { poll.k = null; render(null); }
   setTimeout(poll, 100);
+}
+function stream() {   // one push stream, up to 30 updates a second while packets come; the browser reconnects by itself
+  if (!window.EventSource) return poll();
+  const es = new EventSource('/api/stream?hz=30&full=0');
+  es.addEventListener('live', e => onLive(JSON.parse(e.data)));
+  es.onerror = () => {
+    poll.k = null; render(null);
+    if (es.readyState === EventSource.CLOSED) poll();   // refused: poll as before
+  };
 }
 let shown = null;
 function show(id) {   // '' = the HUD, else a dashboard (the dashboard page in its see-through view mode)
@@ -155,7 +168,7 @@ $('grip').onpointerdown = e => {   // the window grows with the pointer; screen 
   };
   $('grip').onpointerup = () => { $('grip').onpointermove = null; };
 };
-poll(); modeLoop();
+stream(); modeLoop();
 </script>
 </body>
 </html>

@@ -1,0 +1,42 @@
+# Claude and tuning
+
+Asking Claude about your driving, its tools, the tuning loop and the parts list.
+
+## Claude
+Without Claude, MotorHub needs no account and nothing leaves your PC (apart from the update check below).
+
+**Open Claude** in the sidebar's **App** menu opens a terminal running Claude Code with MotorHub
+connected. MotorHub passes every packet on to Claude's own connector, so the dashboard keeps working.
+Ask Claude "status", "analyze my last 60 seconds", or for tuning advice for race, street, offroad,
+trucking or towing. It can also compare two runs after you change the setup. Claude only reads
+telemetry; it can't change anything in the game. Runs Claude marks and recordings it starts are kept
+on Claude's side and don't show in the app's dashboard.
+
+**Requirements:** Claude Code installed (the `claude` command on PATH) and a **paid Claude
+subscription** (Pro or Max) or an Anthropic API account with credit. Claude Code is not available on
+the free plan. The telemetry you ask about is sent to Anthropic to answer you.
+
+To add it yourself, point the MCP command at the app with the `--mcp` argument (close the MotorHub
+window first: both use UDP port 33330):
+- Claude Code: `claude mcp add motorhub -- /path/to/motorhub --mcp`
+- Claude Desktop, in `claude_desktop_config.json`:
+
+```json
+{ "mcpServers": { "motorhub": { "command": "C:/path/to/motorhub.exe", "args": ["--mcp"] } } }
+```
+Up to v0.3.1 the program was called `motortown` (`motortown.exe`): after updating, change that path in your Claude
+config to the new file.
+Then drive and ask: "status", then "analyze my last 60 seconds".
+
+### Claude's tools
+status, live_snapshot, all_telemetry (every decoded field + enum/flag names), analyze(seconds|run|lap, recording),
+mark_run(label, notes), list_runs(recording), compare_runs(a, b, recording_a, recording_b), laps,
+record(on), list_recordings.
+advise(goal): goal = race | street | offroad | trucking | towing. Gives Claude the current run's analysis
+and the matching rules from `app/src/TUNING_GUIDE.md` (editable). Drive a few minutes first.
+
+## Tuning loop
+Telemetry contains no setup values and the protocol is output-only. So: `mark_run` with what you
+changed ("rear spring -2"), drive the same route, `compare_runs`. You change the setup by hand.
+
+[All guide pages](../GUIDE.md)

@@ -46,6 +46,32 @@ def log(*a):
                 pass
 
 
+_close = {"why": None, "said": False}
+
+
+def closing(why):
+    """Why MotorHub is closing ("Quit", "window closed", "signal", "error", ...): the first reason given counts."""
+    if not _close["why"]:
+        _close["why"] = why
+
+
+def log_closed():
+    """The log's last line, once: "closed: <why>". Runs at exit (atexit) and before Quit's os._exit, which skips
+    atexit; a log without it ended in a crash or a hard kill."""
+    if not _close["said"]:
+        _close["said"] = True
+        log("closed:", _close["why"] or "exit")
+
+
+def on_signal(sig, frame):
+    """SIGTERM or SIGINT where Python's handlers run (not in the Linux app window's gtk_main: app.gtk_signals)."""
+    log(f"{signal.Signals(sig).name}: closing")
+    closing("signal")
+    if sig == signal.SIGINT:
+        raise KeyboardInterrupt
+    sys.exit(0)
+
+
 def start_log(mode, keep=20):
     """Log to MotorHub/logs/<date_time>_<mode>.log: what the app logs, uncaught errors (any thread) and hard
     crashes (faulthandler, e.g. inside the window libraries). Keeps the newest `keep` files."""
@@ -70,14 +96,19 @@ def start_log(mode, keep=20):
     def crash(t, v, tb):
         if not issubclass(t, KeyboardInterrupt):
             log("CRASH:", "".join(traceback.format_exception(t, v, tb)).rstrip())
-    sys.excepthook = crash
+
+    def main_crash(t, v, tb):   # uncaught in the main thread: the program ends
+        closing("Ctrl+C" if issubclass(t, KeyboardInterrupt) else "error")
+        crash(t, v, tb)
+    sys.excepthook = main_crash
     threading.excepthook = lambda a: crash(a.exc_type, a.exc_value, a.exc_traceback)
+    atexit.register(log_closed)   # registered first, so it runs last: after the recording is finished and cleanup
     log(f"MotorHub {VERSION} ({mode}) on {platform.platform()}, Python {platform.python_version()}")
     return _log_file.name
 
 
 def resource(name):
-    """Path of a bundled data file (dashboard.html, TUNING_GUIDE.md, parts.csv), from source or a PyInstaller build."""
+    """Path of a bundled data file (dashboard.html, TUNING_GUIDE.md), from source or a PyInstaller build."""
     return os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), name)
 
 
@@ -89,7 +120,8 @@ def from_env(bind=None):
     st.receiver.start()
     atexit.register(st.stop_recording)            # finish session.json on a normal exit
     if threading.current_thread() is threading.main_thread() and hasattr(signal, "SIGTERM"):
-        signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))   # killed politely -> normal exit, recording finished
+        for sig in (signal.SIGTERM, signal.SIGINT):   # killed politely or Ctrl+C -> normal exit, recording finished
+            signal.signal(sig, on_signal)
     return st
 
 
@@ -122,9 +154,15 @@ class Store:
         self._cur_lap_key = None
         self.record_dir = record_dir    # None = recording.default_dir()
         self.rec = None                 # recording.Recorder while recording
+        self.news = threading.Condition()   # notified after every packet: the dashboard's push stream waits on it
 
     # ---------------- ingest ----------------
     def ingest(self, data: bytes):
+        self._ingest(data)
+        with self.news:
+            self.news.notify_all()
+
+    def _ingest(self, data: bytes):
         try:
             p = protocol.decode(data)
         except protocol.DecodeError as e:
@@ -159,7 +197,16 @@ class Store:
                 except OSError as e:     # disk full, folder removed: stop recording, keep receiving
                     self.last_error = f"recording stopped: {e}"
                     log(self.last_error)
-                    self.rec = None
+                    rec, self.rec = self.rec, None
+                    for f in rec.files.values():
+                        try:
+                            f[0].close()
+                        except OSError:
+                            pass
+                    try:                 # ended, so it lists as a finished recording (no summaries: the disk may be full)
+                        rec.write_session(ended=time.strftime("%Y-%m-%d %H:%M:%S"))
+                    except OSError:
+                        pass
 
     def _ensure_run(self, p):
         key = p.get("vehicle_key") or str(p["vehicle_class_hash"])
@@ -225,13 +272,13 @@ class Store:
             if self._cur_lap_key is None:
                 self._cur_lap_key = key
             if key > self._cur_lap_key:
-                self._record_lap(run_id, self._cur_lap_key, self._lap_max, "event race lap")
+                self._record_lap(run_id, self._cur_lap_key, self._game_lap(p), "event race lap")
                 self._lap_max = 0.0
                 self._cur_lap_key = key
             self._lap_max = max(self._lap_max, p["lap_time_s"])
             fin = bool(p["flags2"] & 0x08000)
             if fin and not self._finished:
-                self._record_lap(run_id, key, self._lap_max, "event race final lap")
+                self._record_lap(run_id, key, self._game_lap(p), "event race final lap")
             self._finished = fin
             return key
         else:
@@ -241,6 +288,12 @@ class Store:
                 self._attempt += 1
             self._last_elapsed = el
             return self._attempt
+
+    def _game_lap(self, p):
+        """The game's own time for the lap that just ended (what Last shows), else the last lap clock seen. The game's
+        is used only when the two agree to 0.1 s, so a last_lap_s still holding the lap before is never taken."""
+        g = p.get("last_lap_s") or 0
+        return g if abs(g - self._lap_max) < 0.1 else self._lap_max
 
     def _record_lap(self, run_id, key, secs, kind):
         if secs and secs > 1:
@@ -358,9 +411,9 @@ class Store:
             return [], None
         if run is not None:
             data = [s for s in data if s["run"] == run]
-        elif seconds is not None:
-            cut = data[-1]["t"] - seconds
-            data = [s for s in data if s["t"] >= cut]
+        elif seconds is not None:   # the newest vehicle only: another one's wheels and engine would mix into it
+            cut, key = data[-1]["t"] - seconds, runs[data[-1]["run"]]["vehicle_key"]
+            data = [s for s in data if s["t"] >= cut and runs[s["run"]]["vehicle_key"] == key]
         else:
             data = [s for s in data if s["run"] == data[-1]["run"]]
         if lap is not None:
@@ -509,6 +562,8 @@ def wheel_section(data, dts, lay):
     n = len(lay["labels"])
     for i in range(n):
         ws = [s["w"][i] for s in data if len(s["w"]) > i]
+        if not ws:                         # no sample carries this wheel
+            continue
         temps = [w[3] for w in ws]
         loads = [w[5] for w in ws if w[6]]
         sus = [w[2] for w in ws]
@@ -523,20 +578,21 @@ def wheel_section(data, dts, lay):
             "off_ground_pct": r(100 * sum(1 for w in ws if not w[6]) / len(ws), 1),
             "tire_damage_max": r(max(w[7] for w in ws), 3),
         }
+    have = [i for i in range(n) if lay["labels"][i] in res]
     axle_avg = {}
     for a in range(lay["n_axles"]):
-        idx = [i for i in range(n) if lay["axle"][i] == a]
+        idx = [i for i in have if lay["axle"][i] == a]
         axle_avg[f"axle{a + 1}"] = {
             "tire_c": r(mean([res[lay["labels"][i]]["tire_c"]["avg"] for i in idx]), 1),
             "load_share_pct": None}
-    tot_load = sum(res[l]["load_n"]["avg"] or 0 for l in lay["labels"])
+    tot_load = sum(res[l]["load_n"]["avg"] or 0 for l in res)
     for a in range(lay["n_axles"]):
-        idx = [i for i in range(n) if lay["axle"][i] == a]
+        idx = [i for i in have if lay["axle"][i] == a]
         if tot_load:
             axle_avg[f"axle{a + 1}"]["load_share_pct"] = r(
                 100 * sum(res[lay["labels"][i]]["load_n"]["avg"] or 0 for i in idx) / tot_load, 1)
-    left = [res[lay["labels"][i]]["tire_c"]["avg"] for i in range(n) if lay["side"][i] == "L"]
-    right = [res[lay["labels"][i]]["tire_c"]["avg"] for i in range(n) if lay["side"][i] == "R"]
+    left = [res[lay["labels"][i]]["tire_c"]["avg"] for i in have if lay["side"][i] == "L"]
+    right = [res[lay["labels"][i]]["tire_c"]["avg"] for i in have if lay["side"][i] == "R"]
     return {"per_wheel": res, "per_axle": axle_avg,
             "tire_temp_left_minus_right_c": r(mean(left) - mean(right), 1) if left and right else None}
 
@@ -557,7 +613,7 @@ def handling_section(data, lay):
         v = [abs(s["w"][i][1]) for s in corner for i in idx if s["w"][i][6]]
         return mean(v)
     f, rr = axle_slip(front), axle_slip(rear)
-    ratio = rr / f if f else None
+    ratio = rr / f if f and rr is not None else None
     lean = None
     if ratio is not None:
         lean = "rear slides more (oversteer-ish)" if ratio > 1.15 else \
@@ -670,10 +726,16 @@ class Receiver(threading.Thread):
             except (socket.timeout, ConnectionResetError):   # Windows reports a closed forward target this way
                 continue
             except OSError:
-                with self.swap:                # closed by rebind(): carry on with the new socket
+                if sock.fileno() == -1:        # closed: by rebind() (carry on with its new socket), or rebind() could
+                    with self.swap:            # open neither address: open it again here, every second until it works
+                        if sock is self.sock:
+                            try:
+                                self.sock = self._open(self.bind)
+                            except OSError:
+                                pass
                     if sock is self.sock:
-                        break
-                continue
+                        time.sleep(1)
+                continue                       # another error (Windows: a datagram over 4 KB): that one is dropped
             if self.only and src[0] != self.only:
                 self.ignored, self.ignored_from = self.ignored + 1, src[0]
                 continue

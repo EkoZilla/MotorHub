@@ -14,7 +14,7 @@ import json
 import os
 import re
 import shutil
-import socket
+import signal
 import ssl
 import subprocess
 import sys
@@ -26,7 +26,9 @@ import urllib.request
 import webbrowser
 
 import dashboard
+import dedicated
 import ingame
+import mods
 import recording
 import store as S
 
@@ -58,13 +60,32 @@ SETTINGS = "settings.json"  # the app's Settings page (listen address), next to 
 _settings_lock = threading.RLock()   # settings.json: one read or write at a time in this process (listen holds it around its save)
 
 
+def terminal():
+    return next((t for t in TERMINALS if shutil.which(t[0])), None)
+
+
+def no_terminal(cmd):
+    """The message when no terminal program is there: what to install, or the command to run by hand."""
+    return (f"No terminal found: install one of {', '.join(t[0] for t in TERMINALS)}, "
+            f"or run this in a terminal yourself: {subprocess.list2cmdline(cmd)}")
+
+
 def load_settings():
     with _settings_lock:   # Windows can't swap the file in while it is open here
+        p = os.path.join(recording.data_dir(), SETTINGS)
         try:
-            with open(os.path.join(recording.data_dir(), SETTINGS), encoding="utf-8") as f:
+            with open(p, encoding="utf-8") as f:
                 d = json.load(f)
             return d if isinstance(d, dict) else {}
-        except (OSError, ValueError):
+        except OSError:
+            return {}
+        except ValueError as e:   # the next save writes only its own keys: a copy keeps the user's settings
+            if not os.path.exists(p + ".bad"):   # the first broken one is kept
+                try:
+                    shutil.copyfile(p, p + ".bad")
+                    S.log(f"settings.json can't be read ({e}): copied to settings.json.bad")
+                except OSError as e2:
+                    S.log(f"settings.json can't be read ({e}) nor copied: {e2}")
             return {}
 
 
@@ -77,25 +98,57 @@ def save_settings(**kw):
         recording.write_json(os.path.join(d, SETTINGS), {**load_settings(), **kw}, indent=1)
 
 
-def lan_ip():
-    """This PC's address on the local network (what the game on another PC sends to). No packet is sent."""
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("192.0.2.1", 9))    # a documentation address: only picks the route
-            return s.getsockname()[0]
-    except OSError:
-        return None
-
-
 def settings_info():
-    r = store and store.receiver
-    if not r:
+    info = dashboard.receiver_info(store)
+    if not info:
         return None
-    st = store.status()
-    return {"bind": r.bind, "only": r.only, "port": r.port, "lan_ip": lan_ip(), "env": bool(os.environ.get("MT_BIND")),
-            "folder": dashboard.tilde(recording.data_dir()), "os": "windows" if WIN else sys.platform, "warning": bind_warning,
-            "rx": {"ok": st["packets_ok"], "bad": st["packets_rejected"], "error": st["last_error"],
-                   "age": st["seconds_since_last_packet"], "from": r.last_from, "ignored": r.ignored, "ignored_from": r.ignored_from}}
+    return {**info, "env": bool(os.environ.get("MT_BIND")), "folder": dashboard.tilde(recording.data_dir()), "warning": bind_warning}
+
+
+def welcome_due():
+    """The setup steps (welcome window) open at start until game data has arrived once or the player pressed Skip."""
+    s = load_settings()
+    return not (s.get("data_seen") or s.get("welcome_skip"))
+
+
+test_rx, test_wait = 0, 0   # packets that came while Send test data ran (and a second after): the setup steps don't count them as the game's
+
+
+def count_test_data(st, proc, after=1.0):
+    """Adds the packets that arrive while Send test data's process runs (and `after` seconds more) to test_rx."""
+    global test_wait
+    base, test_wait = st.rx_count, test_wait + 1
+
+    def wait():
+        global test_rx, test_wait
+        proc.wait()
+        time.sleep(after)
+        test_rx += st.rx_count - base
+        test_wait -= 1
+    threading.Thread(target=wait, daemon=True, name="test data").start()
+
+
+def test_data():
+    """For the setup steps: is Send test data running, and how many packets so far were test data, not the game's."""
+    return {"on": running(sim) or test_wait > 0, "packets": test_rx}
+
+
+def watch_first_data(st, every=1.0):
+    """Remembers in settings.json that game data has arrived (data_seen), also with no page open, so the welcome
+    window stops opening at start. Packets that come while Send test data runs (and a second after) don't count."""
+    if load_settings().get("data_seen"):
+        return
+    base, was = st.rx_count, False
+    while True:
+        n, busy = st.rx_count, running(sim)
+        if busy or was:
+            base = n
+        elif n > base:
+            save_settings(data_seen=True)
+            S.log(f"first game data received from {st.receiver.last_from if getattr(st, 'receiver', None) else '?'}")
+            return
+        was = busy
+        time.sleep(every)
 
 
 def listen(bind):
@@ -108,7 +161,7 @@ def listen(bind):
     except ValueError:
         return {"ok": False, "message": f"{bind[:40]!r} is not an IPv4 address like 127.0.0.1 or 192.168.1.20."}
     if os.environ.get("MT_BIND"):
-        return {"ok": False, "message": "MT_BIND is set when MotorHub was started, so it decides the address."}
+        return {"ok": False, "message": "MT_BIND is set when MotorHub was started, so it decides the address. To pick it here, start MotorHub without MT_BIND."}
     global bind_warning
     only, note = None, ""
     if not (bind.startswith("127.") or bind == "0.0.0.0"):
@@ -116,7 +169,7 @@ def listen(bind):
         if a.is_multicast or a.is_reserved or a.is_unspecified:
             return {"ok": False, "message": f"{bind} can't be a PC's address. Look it up in the game PC's network settings."}
         only, bind = bind, "0.0.0.0"
-        if only == lan_ip():
+        if only == dashboard.lan_ip():
             note = " That's this PC's own address: for a game on this PC, This PC only is simpler."
         elif not a.is_private:
             note = f" {only} isn't a home network address: check it in the game PC's network settings."
@@ -125,7 +178,8 @@ def listen(bind):
             store.receiver.rebind(bind)
         except OSError as e:
             why = "that isn't an address of this PC" if e.errno == errno.EADDRNOTAVAIL else e.strerror or str(e)
-            return {"ok": False, "message": f"Can't receive on {bind}: {why}. Still on {store.receiver.bind}."}
+            return {"ok": False, "message": f"Can't receive on {bind}: {why}. Still on {store.receiver.bind}. "
+                                           "Pick another address, or close the program that uses the port."}
         store.receiver.only = only
         store.receiver.ignored, store.receiver.ignored_from = 0, None
         save_settings(bind=bind, only=only)
@@ -155,14 +209,18 @@ def note_version():
     """At start: remember this version in settings.json. Started for the first time after an update: keep
     `updated` until the dashboard has shown "Updated to vX" (then do=seen_updated saves the version)."""
     global updated
+    s = load_settings()
+    last = s.get("version")
+    seen = {} if "data_seen" in s else {"data_seen": isinstance(last, str)}   # a version saved before the setup steps
+    if seen.get("data_seen"):          # existed: MotorHub ran here before, so the welcome window doesn't open by itself
+        save_settings(**seen)
     if S.VERSION == "dev":             # from source: no release to compare with
         return
-    last = load_settings().get("version")
     if isinstance(last, str) and newer(S.VERSION, last):
         updated = {"from": last, "version": S.VERSION, "notes": []}
         S.log(f"updated from {last} to {S.VERSION}")
-    elif last != S.VERSION:            # first start ever, or an older version again
-        save_settings(version=S.VERSION)
+    elif last != S.VERSION:            # first start ever (data_seen False: its saved version doesn't count as an earlier run), or an older version again
+        save_settings(version=S.VERSION, **seen)
 
 
 CA_FILES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem")
@@ -227,10 +285,10 @@ def claude_cmd():
     if isinstance(r, str):
         return r
     cfg = r[1]
-    if WIN:
-        return ["cmd", "/c", "claude", "--mcp-config", cfg]
-    term = next((t for t in TERMINALS if shutil.which(t[0])), None)
-    return term + ["claude", "--mcp-config", cfg] if term else "No terminal found (konsole, xterm, gnome-terminal)."
+    if WIN:   # a string: cmd /s strips only the outer quotes, so cfg's own quotes keep an & in its path (the account name) whole
+        return 'cmd /s /c "claude --mcp-config "' + cfg + '""'
+    term = terminal()
+    return term + ["claude", "--mcp-config", cfg] if term else no_terminal(["claude", "--mcp-config", cfg])
 
 
 CHAT_PROMPT = ("You run inside MotorHub's Claude page, next to the user's Motor Town dashboard. The motorhub tools read "
@@ -240,6 +298,7 @@ chat_items, chat_session, chat_busy = [], None, False
 CHATS = "chats.json"       # the Claude page's past chats: [{id (claude's session), title, at, items}], newest first
 CHATS_KEEP = 50
 _chats_lock = threading.Lock()
+_chat_lock = threading.Lock()   # two sends at once would start two claude processes
 
 
 def load_chats():
@@ -333,31 +392,33 @@ def chat_action(do, body):
     text = str((body or {}).get("text") or "").strip()[:8000]
     if not text:
         return {"ok": False, "message": "Type a question first."}
-    if chat_busy:
-        return {"ok": False, "message": "Claude is still answering."}
-    if running(claude):
-        return {"ok": False, "message": "Claude is open in a terminal: close it first. The two can't share the telemetry."}
-    if not running(chat):
-        r = claude_setup()
-        if isinstance(r, str):
-            return {"ok": False, "message": r}
-        cmd = [r[0], "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-               "--mcp-config", r[1], "--strict-mcp-config", "--allowedTools", "mcp__motorhub", "--append-system-prompt", CHAT_PROMPT]
-        if chat_session:   # after Stop or a crash: the same conversation goes on
-            cmd += ["--resume", chat_session]
-        chat = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                encoding="utf-8", errors="replace", cwd=recording.data_dir(),
-                                start_new_session=not WIN, creationflags=NO_WINDOW)
-        store.receiver.forward = ("127.0.0.1", CLAUDE_UDP)
-        threading.Thread(target=chat_read, args=(chat,), daemon=True).start()
-    chat_add("you", text)
-    chat_busy = True
+    with _chat_lock:
+        if chat_busy:
+            return {"ok": False, "message": "Claude is still answering."}
+        if running(claude):
+            return {"ok": False, "message": "Claude is open in a terminal: close it first. The two can't share the telemetry."}
+        if not running(chat):
+            r = claude_setup()
+            if isinstance(r, str):
+                return {"ok": False, "message": r}
+            cmd = [r[0], "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                   "--mcp-config", r[1], "--strict-mcp-config", "--allowedTools", "mcp__motorhub", "--append-system-prompt", CHAT_PROMPT]
+            if chat_session:   # after Stop or a crash: the same conversation goes on
+                cmd += ["--resume", chat_session]
+            chat = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                    encoding="utf-8", errors="replace", cwd=recording.data_dir(),
+                                    start_new_session=not WIN, creationflags=NO_WINDOW)
+            store.receiver.forward = ("127.0.0.1", CLAUDE_UDP)
+            threading.Thread(target=chat_read, args=(chat,), daemon=True).start()
+        chat_add("you", text)
+        chat_busy = True
     try:
         chat.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n")
         chat.stdin.flush()
     except OSError as e:
         chat_busy = False
-        return {"ok": False, "message": f"Claude is not answering: {e}"}
+        return {"ok": False, "message": f"Claude is not answering ({e}). Send your message again; if this keeps happening, "
+                                       "check that Claude Code is signed in: run claude in a terminal."}
     return {"ok": True}
 
 
@@ -435,12 +496,12 @@ def overlay(cmd, body=None):
         return {"ok": ok}
     if cmd == "toggle":    # the hotkey: lock an unlocked overlay, unlock a locked one (below)
         if not up:
-            return {"ok": False, "message": "The overlay is not open."}
+            return {"ok": False, "message": "The overlay is not open: open it from Mods > Over the screen."}
         if not hud_locked:
             return overlay("lock")
     if cmd == "lock":
         if not up:
-            return {"ok": False, "message": "The overlay is not open."}
+            return {"ok": False, "message": "The overlay is not open: open it from Mods > Over the screen."}
         hud_locked = True
         if WIN:
             win_hud(True)
@@ -462,6 +523,7 @@ def win_hud(locked):
     see-through on Windows). Unlocked it is dragged to move and resized by its corner grip (the page's cmd size);
     locked clicks go through. None: close it. Position and size are kept in settings.json."""
     global hud, hud_game
+    import ctypes.wintypes
     import webview
     u = ctypes.WinDLL("user32")   # its own copy: types set on ctypes.windll.user32 would change pywebview's calls too
     u.GetForegroundWindow.restype = ctypes.c_void_p
@@ -475,7 +537,10 @@ def win_hud(locked):
         old.destroy()
     if locked is None:
         return
-    g = load_settings().get("overlay") or hud_default(0, 0, u.GetSystemMetrics(0), u.GetSystemMetrics(1))   # main screen
+    g = load_settings().get("overlay")
+    u.MonitorFromPoint.argtypes, u.MonitorFromPoint.restype = (ctypes.wintypes.POINT, ctypes.c_uint32), ctypes.c_void_p
+    if not g or not u.MonitorFromPoint(ctypes.wintypes.POINT(int(g["x"] + g["w"] // 2), int(g["y"] + g["h"] // 2)), 0):
+        g = hud_default(0, 0, u.GetSystemMetrics(0), u.GetSystemMetrics(1))   # main screen; also when the saved one's centre is on no screen (0: MONITOR_DEFAULTTONULL)
     w = webview.create_window(HUD, URL + "/overlay", width=g["w"], height=g["h"], x=g["x"], y=g["y"],
                               on_top=True, frameless=True, transparent=True, easy_drag=not locked, background_color="#05070d")
     threading.Thread(target=see_through, args=(w, locked, g, hud_game if locked else None), daemon=True).start()
@@ -543,6 +608,30 @@ def see_through(w, locked, g, game):
         S.log(f"overlay window: see-through failed: {e!r}")
 
 
+def open_folder(d):
+    """Shows a folder in the file manager (made first if it isn't there), or opens a file in its app."""
+    if not os.path.isfile(d):
+        os.makedirs(d, exist_ok=True)
+    if WIN:
+        os.startfile(d)
+    else:
+        subprocess.Popen(["xdg-open", d], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return {"ok": True, "message": f"Opened {dashboard.tilde(d)}."}
+
+
+def mod_cards():
+    """One state per card in the Mods menu; cheap enough to ask every few seconds (no pak read, no Web API call)."""
+    conf = load_settings()
+    w = ingame.find_game(conf.get("ingame_dir"))
+    on, n = mods.count(conf)
+    up = dedicated.installed()
+    return {"ok": True, "overlay": hud_state(),
+            "ingame": {"found": bool(w), "mod": bool(w) and ingame.mod_present(w), "busy": ingame.job["busy"],
+                       "outdated": bool(ingame.outdated(w)), "bundle": ingame.bundle_id()},   # the page asks to Update, never copies
+            "mods": {"on": on, "all": n, "busy": mods.job["busy"]},
+            "server": {"installed": up, "running": bool(up and dedicated.running()), "busy": dedicated.job["busy"] or dedicated.installing()}}
+
+
 def action(do, body=None):
     """Buttons in the dashboard's App menu."""
     global sim, claude, updated
@@ -550,13 +639,7 @@ def action(do, body=None):
         sub = (body or {}).get("sub") or ""
         if sub not in ("", dashboard.EXPORTS, "logs", "mod"):
             raise ValueError(f"unknown folder {sub!r}")
-        d = os.path.join(recording.data_dir(), sub)
-        os.makedirs(d, exist_ok=True)
-        if WIN:
-            os.startfile(d)
-        else:
-            subprocess.Popen(["xdg-open", d], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        return {"ok": True, "message": f"Opened {dashboard.tilde(d)}."}
+        return open_folder(os.path.join(recording.data_dir(), sub))
     if do == "listen":
         return listen((body or {}).get("bind"))
     if do == "simulate":
@@ -564,6 +647,7 @@ def action(do, body=None):
             return {"ok": True, "message": "Test data is already being sent."}
         sim = subprocess.Popen(SELF + ["--simulate", "--port", os.environ.get("MT_PORT", "33330"), "--seconds", "60"],
                                start_new_session=not WIN, creationflags=NO_WINDOW)
+        count_test_data(store, sim)
         return {"ok": True, "message": "Sending 60 s of test data (not real game data)."}
     if isinstance(do, str) and do.startswith("chat"):
         return chat_action(do, body)
@@ -582,15 +666,53 @@ def action(do, body=None):
         return {"ok": True, "message": "Claude opened in a terminal window."}
     if do == "overlay":
         return overlay((body or {}).get("cmd"), body)
-    if do == "ingame":            # Overlay > In the game: UE4SS + MotorHub's mod that hides the game's own HUD
+    if do == "modcards":
+        return mod_cards()
+    if do == "ingame":            # Mods > In the game: UE4SS + MotorHub's mod that hides the game's own HUD
         return ingame.action(body or {}, load_settings(), save_settings, tls)
+    if do == "mods":              # Mods > Game mods: other mods' rows into the game's tables (mods.py, the loader mod)
+        if (body or {}).get("cmd") == "folder":
+            return open_folder(mods.store_dir())
+        return mods.action(body or {}, load_settings(), save_settings)
+    if do == "server":            # Server: the dedicated server (dedicated.py), installed by SteamCMD
+        body = body or {}
+        if body.get("cmd") == "config":
+            try:
+                dedicated.ensure_config()
+            except (OSError, ValueError) as e:
+                return {"ok": False, "message": str(e)}
+            path = dedicated.config_path()
+            if not os.path.exists(path):
+                return {"ok": False, "message": "There is no config yet: Install the server first."}
+            return open_folder(path)
+        r = dedicated.action(body, load_settings(), save_settings, tls)
+        if "cmd" in r:                # SteamCMD in a terminal: the player logs in there, MotorHub never sees the password
+            if not os.path.isfile(r["cmd"][0]):
+                return {"ok": False, "message": "Get SteamCMD first."}
+            cmd = dedicated.terminal_cmd(r["cmd"])
+            if WIN:   # kept: Start waits until the terminal (and SteamCMD in it) has closed
+                dedicated.installer = subprocess.Popen(cmd, creationflags=subprocess.CREATE_NEW_CONSOLE)
+            else:
+                term = terminal()
+                if not term:
+                    return {"ok": False, "message": no_terminal(r["cmd"])}
+                dedicated.installer = subprocess.Popen(term + cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                                       stdin=subprocess.DEVNULL, start_new_session=True)
+            return {"ok": True, "message": "SteamCMD opened in a terminal: log in there. The card shows the server when it's done."}
+        return r
     if do == "seen_updated":
         save_settings(version=S.VERSION)
         updated = None
         return {"ok": True}
-    if do == "guide":
-        webbrowser.open(GUIDE)
+    if do == "guide":             # the full guide, or one page of it (the setup steps' "Game on another PC?")
+        page = (body or {}).get("page")
+        if page not in (None, "network"):
+            raise ValueError(f"unknown guide page {page!r}")
+        webbrowser.open(GUIDE if not page else GUIDE.replace("GUIDE.md", f"guide/{page}.md"))
         return {"ok": True, "message": "Opened the guide in your browser."}
+    if do == "welcome_skip":      # the setup steps' Skip or Done: they no longer open by themselves
+        save_settings(welcome_skip=True)
+        return {"ok": True}
     if do == "releases" and update:
         webbrowser.open(update["url"])   # the system browser, not the app window
         return {"ok": True, "message": f"Opened the {update['version']} download page."}
@@ -602,7 +724,8 @@ def action(do, body=None):
             if save_main:
                 save_main()
         cleanup()
-        threading.Timer(0.3, os._exit, (0,)).start()   # after the reply is sent
+        S.closing("Quit")
+        threading.Timer(0.3, lambda: (S.log_closed(), os._exit(0))).start()   # after the reply is sent
         return {"ok": True, "message": "MotorHub closed."}
     raise ValueError(f"unknown action {do!r}")
 
@@ -722,8 +845,30 @@ def gtk_window(url):
 
     keep = timer(keep_size)   # kept in a variable: GLib calls it until the window closes
     gobj.g_timeout_add(1000, keep, None)
+    signals = gtk_signals(gtk, gobj)   # kept in a variable, as keep above
     gtk.gtk_main()
     return True
+
+
+def gtk_signals(gtk, gobj, before=None):
+    """Linux: SIGTERM and SIGINT end gtk_main(), so the normal exit runs (atexit: recording finished, cleanup, the
+    log's "closed" line). Python's own handlers can't do it: they run between bytecodes, and the main thread sits in
+    gtk_main(). GLib watches the signals instead. Returns the callbacks: keep them while gtk_main runs."""
+    keep = []
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        def on(sig=sig):
+            S.log(f"{sig.name}: closing")
+            S.closing("signal")
+            try:   # a failing save (OSError, a window gone) must not keep the process up: it would ignore SIGTERM
+                if before:
+                    before()
+            except Exception as e:
+                S.log(f"{sig.name}: saving before closing failed: {e!r}")
+            gtk.gtk_main_quit()
+            return 0     # removed: a second signal now does what it does by default (SIGTERM: ends the process)
+        keep.append(timer(on))
+        gobj.g_unix_signal_add(int(sig), keep[-1], None)
+    return keep
 
 
 ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
@@ -818,7 +963,16 @@ def overlay_main():
     win = ctypes.c_void_p(gtk.gtk_window_new(0))
     gtk.gtk_window_set_title(win, HUD.encode())
     gtk.gtk_window_set_gravity(win, 10)   # GDK_GRAVITY_STATIC: positions are the inside's, the same with or without a title bar
-    g = load_settings().get("overlay") or first_place()
+    def on_screen(g):   # the saved place's centre is on a screen (not one unplugged since)
+        d = ctypes.c_void_p(gtk.gdk_display_get_default())
+        cx, cy, r = g["x"] + g["w"] // 2, g["y"] + g["h"] // 2, GdkRectangle()
+        for i in range(gtk.gdk_display_get_n_monitors(d)):
+            gtk.gdk_monitor_get_geometry(ctypes.c_void_p(gtk.gdk_display_get_monitor(d, i)), ctypes.byref(r))
+            if r.x <= cx < r.x + r.w and r.y <= cy < r.y + r.h:
+                return True
+        return False
+    g = load_settings().get("overlay")
+    g = g if g and on_screen(g) else first_place()
     gtk.gtk_window_set_default_size(win, int(g["w"]), int(g["h"]))
     gtk.gtk_window_move(win, int(g["x"]), int(g["y"]))
     gtk.gtk_window_set_keep_above(win, 1)
@@ -884,6 +1038,7 @@ def overlay_main():
 
     follow = timer(tick, app_log)
     gobj.g_timeout_add(300, follow, None)
+    signals = gtk_signals(gtk, gobj, save)   # kept in a variable: GLib calls them
     gtk.gtk_main()
 
 
@@ -959,9 +1114,11 @@ def main():
         note_version()
         threading.Thread(target=check_update, daemon=True).start()
         threading.Thread(target=ingame.feed, args=(store, load_settings), daemon=True, name="ingame feed").start()   # live.txt for the in-game mod
+        threading.Thread(target=watch_first_data, args=(store,), daemon=True, name="first data").start()   # the welcome window's end
         if not dashboard.start(store):
             sys.exit("The dashboard port is taken by another program.")
     if (webview_window if WIN else gtk_window)(URL):
+        S.closing("window closed")   # a signal or Quit said so first, if that was why
         return
     webbrowser.open(URL)          # no app window possible: the browser shows the same dashboard
     if store:

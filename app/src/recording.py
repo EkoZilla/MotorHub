@@ -13,7 +13,6 @@ import functools
 import json
 import os
 import re
-import shutil
 import sys
 import tempfile
 import threading
@@ -74,9 +73,6 @@ def app_dir():
 
 
 FOLDER = "MotorHub"     # every file the app writes lives in this folder
-OLD_FILES = ("layouts.json", "settings.json", "recordings", "dashboards")   # v0.1.0 kept these loose next to the program
-
-
 @functools.cache
 def data_dir():
     """The MotorHub folder next to the program: settings.json, layouts.json, recordings/, dashboards/, logs/.
@@ -88,14 +84,6 @@ def data_dir():
         tempfile.TemporaryFile(dir=d).close()
     except OSError:
         return user_dir()
-    for name in OLD_FILES:      # older versions: move the user's files into the folder, once
-        old, new = os.path.join(app_dir(), name), os.path.join(d, name)
-        if os.path.exists(old) and not os.path.exists(new):
-            try:
-                shutil.move(old, new)
-                S.log(f"moved {name} into the {FOLDER} folder")
-            except OSError as e:
-                S.log(f"could not move {name} into the {FOLDER} folder:", e)
     return d
 
 
@@ -122,6 +110,17 @@ def write_json(path, doc, **kw):
     os.replace(tmp, path)
 
 
+_text_lock = threading.Lock()   # one <file>.tmp name (Remove deletes it by name): two threads must not share it at once
+
+
+def write_text(path, text):
+    """A text file written whole and renamed into place, so a reader never sees half of it."""
+    with _text_lock:
+        with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(path + ".tmp", path)
+
+
 def _num(v, d):
     return "" if v is None else (int(round(v)) if d == 0 else round(v, d))
 
@@ -144,6 +143,7 @@ class Recorder:
                 n += 1
         self.started, self.wall0 = time.strftime("%Y-%m-%d %H:%M:%S"), time.time()
         self.t0 = None
+        self.size = 0           # bytes, last known (info() keeps it when the folder is gone)
         self.files = {}          # run id -> [file, csv writer, samples]
         self.runs = {}           # run id -> run dict (as the store has it)
         self.lap_start = len(store.laps)
@@ -170,9 +170,12 @@ class Recorder:
         f[2] += 1
 
     def info(self):
-        size = sum(os.path.getsize(os.path.join(self.dir, n)) for n in os.listdir(self.dir))
+        try:
+            self.size = sum(os.path.getsize(os.path.join(self.dir, n)) for n in os.listdir(self.dir))
+        except OSError:          # folder removed while recording: keep the last size, polled at 10 Hz
+            pass
         return {"name": self.name, "folder": self.dir, "seconds": round(time.time() - self.wall0),
-                "size_mb": round(size / 1e6, 2), "samples": sum(f[2] for f in self.files.values())}
+                "size_mb": round(self.size / 1e6, 2), "samples": sum(f[2] for f in self.files.values())}
 
     def write_session(self, ended=None, summaries=None):
         laps = [l for l in self.store.laps[self.lap_start:] if l["run"] in self.runs]

@@ -1,5 +1,5 @@
 # Builds the standalone app for Linux and Windows (PyInstaller builds only for the OS it runs on).
-# Run it from the Actions tab, or push a tag like v1.0. Download the results from the run's artifacts.
+# Run it from the Actions tab (artifacts only), or push a tag like v1.0: then a draft release with SHA256SUMS.txt and signed provenance.
 name: build
 on:
   workflow_dispatch:
@@ -25,3 +25,33 @@ jobs:
         with:
           name: motorhub-${{ runner.os }}
           path: dist/*
+  # A pushed tag: one checksum list for both apps, signed build provenance, and a draft release to write notes for.
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # create the release
+      id-token: write        # sign the provenance
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dl
+      - name: Release names and one checksum list
+        run: |
+          mkdir out
+          cp dl/motorhub-Linux/motorhub out/motorhub-linux
+          cp dl/motorhub-Windows/motorhub.exe out/motorhub-windows.exe
+          cd out && sha256sum motorhub-linux motorhub-windows.exe > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/attest@v4
+        if: ${{ !github.event.repository.private }}   # no attestations for private repos on this plan
+        with:
+          subject-checksums: out/SHA256SUMS.txt
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=""; [[ "$GITHUB_REF_NAME" == *-* ]] && pre="--prerelease"   # v0.5.0-t: a test build, never offered as an update
+          gh release create "$GITHUB_REF_NAME" out/* --draft --verify-tag $pre \
+            --title "MotorHub ${GITHUB_REF_NAME#v}" --repo "$GITHUB_REPOSITORY"

@@ -1,4 +1,4 @@
-"""Overlay > In the game: hides Motor Town's own driving HUD with a small UE4SS mod (ingame/MotorHubHUD).
+"""Mods > In the game: hides Motor Town's own driving HUD with a small UE4SS mod (ingame/MotorHubHUD).
 
 Install backs up the game's program folder (MotorTown/Binaries/Win64) into MotorHub/mod/backupfiles/, downloads UE4SS
 from its official GitHub release (fixed version, SHA-256 checked, nothing downloaded is run) and adds MotorHub's mod.
@@ -29,6 +29,8 @@ EXE = "MotorTown-Win64-Shipping.exe"
 WIN64 = os.path.join("MotorTown", "Binaries", "Win64")
 GAME = os.path.join("steamapps", "common", "Motor Town")
 MOD = "MotorHubHUD"
+LOADER = "MotorHubMods"   # the mod loader (mods.py): other mods' rows into the game's tables
+OURS = (MOD, LOADER)
 MODS = os.path.join("ue4ss", "Mods")
 OFF_MODS = ("CheatManagerEnablerMod", "ConsoleCommandsMod", "ConsoleEnablerMod", "BPML_GenericFunctions", "BPModLoaderMod")   # UE4SS's own, not needed
 SKIP = ("vkd3d-proton.cache",)   # Proton's shader cache: rebuilt by itself, not worth backing up
@@ -37,25 +39,26 @@ LAUNCH = 'WINEDLLOVERRIDES="dwmapi=n,b" %command%'   # Proton loads UE4SS's dwma
 SHM = "/dev/shm/motorhub"   # Linux: live.txt lives in RAM (tmpfs), never on the disk; the game sees it as Z:/dev/shm/motorhub
 WIN = sys.platform == "win32"
 
-# id, label, parts of the game's W_DrivingHUD_C, hidden by default. Names found in the game 2026-12-09 (UE4SS dump).
+# id, label, parts of the game's driving HUD, hidden by default. Names found in the game 2026-12-09 (UE4SS dump).
 PIECES = [
-    ("rpm", "Rev counter", ["TachoMeter", "TachometerCanvas"], True),
-    ("gear", "Gear", ["Gear", "GearWidget", "CircleImage"], True),
-    ("speed", "Speed", ["DigitalSpeedometer"], True),
-    ("gauges", "Fuel, boost and temperature bars", ["LevelGauges", "ExtraGauges", "FuelGaugesHorizontalBox", "FuelGauge", "BoostGauge", "CoolantTempGauge"], True),
-    ("mpg", "Fuel use (L/100 km)", ["MPG"], True),
-    ("lamps", "Warning lamps (ESC, TCS, lights)", ["DashboardMFDWidget"], True),
-    ("keys", "Key hints (cruise control, mirror, sport)", ["VehicleKeys"], True),
-    ("gmeter", "G-force meter", ["GMeterWidget"], False),
-    ("limit", "Speed limit sign", ["SpeedLimitSignWidget"], False),
-    ("pedals", "Pedal bars", ["PedalsBorder"], False),
-    ("steering", "Steering", ["SteeringOverlay"], False),
+    ("rpm", "Rev counter", [bytes(b ^ 90 for b in bytes.fromhex("0e3b393235173f2e3f28")).decode(), bytes(b ^ 90 for b in bytes.fromhex("0e3b393235373f2e3f28193b342c3b29")).decode()], True),
+    ("gear", bytes(b ^ 90 for b in bytes.fromhex("1d3f3b28")).decode(), [bytes(b ^ 90 for b in bytes.fromhex("1d3f3b28")).decode(), bytes(b ^ 90 for b in bytes.fromhex("1d3f3b280d333e3d3f2e")).decode(), bytes(b ^ 90 for b in bytes.fromhex("19332839363f13373b3d3f")).decode()], True),
+    ("speed", "Speed", [bytes(b ^ 90 for b in bytes.fromhex("1e333d332e3b36092a3f3f3e35373f2e3f28")).decode()], True),
+    ("gauges", "Fuel, boost and temperature bars", [bytes(b ^ 90 for b in bytes.fromhex("163f2c3f361d3b2f3d3f29")).decode(), bytes(b ^ 90 for b in bytes.fromhex("1f222e283b1d3b2f3d3f29")).decode(), bytes(b ^ 90 for b in bytes.fromhex("1c2f3f361d3b2f3d3f29123528332035342e3b36183522")).decode(), bytes(b ^ 90 for b in bytes.fromhex("183535292e1d3b2f3d3f")).decode(), bytes(b ^ 90 for b in bytes.fromhex("193535363b342e0e3f372a1d3b2f3d3f")).decode()], True),
+    ("mpg", "Fuel use (L/100 km)", [bytes(b ^ 90 for b in bytes.fromhex("170a1d")).decode()], True),
+    ("lamps", "Warning lamps (ESC, TCS, lights)", [bytes(b ^ 90 for b in bytes.fromhex("1e3b293238353b283e171c1e0d333e3d3f2e")).decode()], True),
+    ("keys", "Key hints (cruise control, mirror, sport)", [bytes(b ^ 90 for b in bytes.fromhex("0c3f323339363f113f2329")).decode()], True),
+    ("gmeter", "G-force meter", [bytes(b ^ 90 for b in bytes.fromhex("1d173f2e3f280d333e3d3f2e")).decode()], False),
+    ("limit", "Speed limit sign (the minimap keeps its own)", [bytes(b ^ 90 for b in bytes.fromhex("092a3f3f3e163337332e09333d340d333e3d3f2e")).decode()], True),
+    ("pedals", "Pedal bars", [bytes(b ^ 90 for b in bytes.fromhex("0a3f3e3b36291835283e3f28")).decode()], False),
+    ("steering", "Steering", [bytes(b ^ 90 for b in bytes.fromhex("092e3f3f2833343d152c3f28363b23")).decode()], False),
 ]
 DEFAULT_HIDE = [p[0] for p in PIECES if p[3]]
 # MotorHub's own pieces the mod draws into the game's driving HUD, from live.txt: the over-the-screen overlay's band,
-# same pieces and names as OV_PIECES in dashboard.html (ids of the .it pieces in overlay.html)
+# same pieces and names as OV_PIECES in dashboard.html (ids of the .it pieces in overlay.html), then the gearbox gate,
+# which only the mod can draw (read from the game: telemetry has no range or split)
 SHOW = [("tires", "Tires"), ("fuelg", "Fuel"), ("lampsL", "ABS, TC, P, LIM"), ("mid", "Speed and gear"),
-        ("laps", "Lap times"), ("lampsR", "Hot, shift"), ("boostg", "Boost")]
+        ("laps", "Lap times"), ("lampsR", "Hot, shift"), ("boostg", "Boost"), ("gate", "Gearbox (trucks)")]
 DEFAULT_SHOW = [p[0] for p in SHOW]
 TIRE = [(0, 134, 187, 216), (0.2, 11, 123, 193), (0.4, 237, 196, 19), (0.58, 237, 196, 19), (0.78, 244, 120, 79), (1, 216, 96, 101)]   # as tires.js
 OFFROAD, BROWN = (1, 2, 10, 11), (110, 72, 38)
@@ -148,9 +151,7 @@ def write_live(w, text, in_place=WIN):
     caught mid-write has t= and end= from different writes: the mod skips it."""
     p = live_path(w)
     if not in_place:
-        with open(p + ".tmp", "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
-        os.replace(p + ".tmp", p)
+        recording.write_text(p, text)
         return
     data = text.encode()
     with _live_lock:
@@ -255,17 +256,23 @@ def game_running():
             out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {EXE}", "/NH"], capture_output=True, text=True,
                                  creationflags=0x08000000, timeout=5).stdout
             return EXE.lower() in out.lower()
-        except Exception:
-            return False
+        except Exception:   # can't tell: say it runs, so no file is changed under a running game
+            return True
+    return bool(pids(EXE))
+
+
+def pids(text):
+    """Linux: pids of processes whose command line has text in it (Wine paths with \\ read as /)."""
+    want, out = text.encode(), []
     for pid in os.listdir("/proc"):
         if pid.isdigit():
             try:
                 with open(f"/proc/{pid}/cmdline", "rb") as f:
-                    if EXE.encode() in f.read():
-                        return True
+                    if want in f.read().replace(b"\\", b"/"):
+                        out.append(int(pid))
             except OSError:
                 pass
-    return False
+    return out
 
 
 # ---- what is installed ----
@@ -311,16 +318,20 @@ def status(w, hide, show=DEFAULT_SHOW):
             "hide": hide, "pieces": [{"id": i, "name": n, "default": d} for i, n, _, d in PIECES],
             "show": show, "draw": [{"id": i, "name": n} for i, n in SHOW],
             "launch": LAUNCH, "linux": not WIN, "ue4ss_version": UE4SS_VERSION, "ue4ss_mb": UE4SS_MB,
-            "backup_dir": backup_root()}
+            "backup_dir": backup_root(), "outdated": bool(on and outdated(w))}
 
 
 # ---- backup ----
 
 def _sha(path):
+    """SHA-256 of a file in hex; "" when it doesn't exist."""
     h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for b in iter(lambda: f.read(1 << 20), b""):
-            h.update(b)
+    try:
+        with open(path, "rb") as f:
+            for b in iter(lambda: f.read(1 << 20), b""):
+                h.update(b)
+    except FileNotFoundError:
+        return ""
     return h.hexdigest()
 
 
@@ -344,17 +355,21 @@ def backup(w, step=lambda s: None):
         n += 1
     os.makedirs(os.path.join(dst, "Win64"))
     out = {}
-    for i, rel in enumerate(files):
-        step(f"Backing up the game folder ({i + 1}/{len(files)})")
-        src, to = os.path.join(w, rel), os.path.join(dst, "Win64", rel)
-        os.makedirs(os.path.dirname(to), exist_ok=True)
-        shutil.copy2(src, to)
-        a = _sha(src)
-        if _sha(to) != a:
-            raise OSError(f"the backup copy of {rel} is not the same as the original")
-        out[rel] = {"size": os.path.getsize(src), "sha256": a}
+    try:
+        for i, rel in enumerate(files):
+            step(f"Backing up the game folder ({i + 1}/{len(files)})")
+            src, to = os.path.join(w, rel), os.path.join(dst, "Win64", rel)
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            shutil.copy2(src, to)
+            a = _sha(src)
+            if _sha(to) != a:
+                raise OSError(f"the backup copy of {rel} doesn't match the game's file. Nothing was changed: try Install again.")
+            out[rel] = {"size": os.path.getsize(src), "sha256": a}
+    except Exception:
+        shutil.rmtree(dst, ignore_errors=True)   # no backup.json, so it would never be listed or pruned
+        raise
     recording.write_json(os.path.join(dst, "backup.json"), {"game_dir": w, "made": time.strftime("%Y-%m-%d %H:%M:%S"),
-                                                            "exe_sha256": out.get(EXE, {}).get("sha256"), "files": out}, indent=1)
+                                                            "files": out}, indent=1)
     names = [b["name"] for b in backups()]
     for old in names[1:-KEEP]:   # the first (the clean game) and the newest KEEP stay
         shutil.rmtree(os.path.join(backup_root(), old), ignore_errors=True)
@@ -368,41 +383,42 @@ def _download(tls=None):
         return r.read(64 << 20)
 
 
+def _inside(root, name, what):
+    """Where an archive member lands under root; ValueError for any path that would leave it."""
+    name = name.replace("\\", "/")
+    to = os.path.realpath(os.path.join(root, *name.split("/")))
+    if name.startswith("/") or ":" in name or ".." in name.split("/") or not to.startswith(os.path.realpath(root) + os.sep):
+        raise ValueError(f"{what} has a file that would land outside its folder: {name}")
+    return to
+
+
 def _members(z, w):
     """Files of the zip and where they go: refuses any that would land outside the Win64 folder."""
     out = []
     for i in z.infolist():
         if i.is_dir():
             continue
-        name = i.filename.replace("\\", "/")
-        to = os.path.realpath(os.path.join(w, *name.split("/")))
-        if name.startswith("/") or ":" in name or ".." in name.split("/") or not to.startswith(os.path.realpath(w) + os.sep):
-            raise ValueError(f"the UE4SS download has a file that would land outside the game folder: {name}")
-        out.append((i, os.path.relpath(to, os.path.realpath(w))))
+        out.append((i, os.path.relpath(_inside(w, i.filename, "the UE4SS download"), os.path.realpath(w))))
     return out
 
 
 def write_hide(w, hide):
     parts = [p for i, _, ps, _ in PIECES if i in hide for p in ps]
-    with open(os.path.join(w, MODS, MOD, "hide.txt"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("".join(p + "\n" for p in parts))
+    recording.write_text(os.path.join(w, MODS, MOD, "hide.txt"), "".join(q + "\n" for q in parts))
 
 
 def write_show(w, show):
     """show.txt: the pieces picked under MotorHub's HUD in the game, so the mod knows them while MotorHub isn't running.
     Written whole and renamed into place (False: the mod had it open on Windows; tried again by the feed)."""
-    p = os.path.join(w, MODS, MOD, "show.txt")
     try:
-        with open(p + ".tmp", "w", encoding="utf-8", newline="\n") as f:
-            f.write(",".join(show) + "\n")
-        os.replace(p + ".tmp", p)
+        recording.write_text(os.path.join(w, MODS, MOD, "show.txt"), ",".join(show) + "\n")
         return True
     except OSError:
         return False
 
 
 def _mods_txt(w, ours, add=True):
-    """Switches MotorHub's mod on in UE4SS's mods.txt (and UE4SS's own extra mods off, when MotorHub installed UE4SS);
+    """Switches MotorHub's mods on in UE4SS's mods.txt (and UE4SS's own extra mods off, when MotorHub installed UE4SS);
     add=False only takes it out again."""
     p = os.path.join(w, MODS, "mods.txt")
     try:
@@ -410,14 +426,76 @@ def _mods_txt(w, ours, add=True):
             lines = f.read().splitlines()
     except OSError:
         lines = []
-    lines = [l for l in lines if l.split(":")[0].strip() != MOD]
+    lines = [l for l in lines if l.split(":")[0].strip() not in OURS]
     if ours:
         lines = [f"{l.split(':')[0].strip()} : 0" if l.split(":")[0].strip() in OFF_MODS else l for l in lines]
     if add:
         at = next((i for i, l in enumerate(lines) if l.startswith("; Built-in keybinds")), len(lines))   # UE4SS: keybinds stay last
-        lines.insert(at, f"{MOD} : 1")
+        lines[at:at] = [f"{m} : 1" for m in OURS]
     with open(p, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
+
+
+def _ours():
+    """(path in the game's Win64 folder, bundled file) for every file of MotorHub's own mods (the HUD and the loader)."""
+    for mod in OURS:
+        src = S.resource(os.path.join("ingame", mod))
+        for root, _, names in os.walk(src):
+            for n in names:
+                yield os.path.join(MODS, mod, os.path.relpath(os.path.join(root, n), src)), os.path.join(root, n)
+
+
+def _copy_ours(w, added):
+    for rel, src in _ours():
+        os.makedirs(os.path.dirname(os.path.join(w, rel)), exist_ok=True)
+        added.add(rel)   # before the copy: a file cut short is still ours to remove
+        shutil.copy2(src, os.path.join(w, rel))
+
+
+def outdated(w):
+    """MotorHub's mod files in the game folder that differ from this MotorHub's (a newer MotorHub brings newer ones), or
+    are missing; empty when the mod isn't installed. Nothing is copied by itself: the player presses Update."""
+    if not (w and mod_present(w)):
+        return []
+    out = []
+    for rel, src in _ours():
+        try:
+            with open(os.path.join(w, rel), "rb") as a, open(src, "rb") as b:
+                if a.read() == b.read():
+                    continue
+        except OSError:
+            pass
+        out.append(rel)
+    return out
+
+
+def bundle_id():
+    """A short fingerprint of this MotorHub's mod files: the page remembers 'Later' per fingerprint, so a newer one asks again."""
+    h = hashlib.sha256()
+    for rel, src in sorted(_ours()):
+        h.update(rel.replace(os.sep, "/").encode() + b"\0")
+        with open(src, "rb") as f:
+            h.update(f.read())
+    return h.hexdigest()[:12]
+
+
+def update(w, step=lambda s: None):
+    """Copies this MotorHub's mod files over the installed ones; UE4SS, the backups and the player's settings
+    (hide.txt, show.txt, layout.txt) stay as they are."""
+    if game_running():
+        raise RuntimeError("Close Motor Town first: its files can't be changed while it runs.")
+    if not mod_present(w):
+        raise RuntimeError("MotorHub's mod isn't in the game: press Install.")
+    rec = load_record()
+    added = set(rec.get("added", []))
+    step("Updating MotorHub's mods")
+    try:
+        _copy_ours(w, added)
+        _mods_txt(w, bool(rec.get("ue4ss")))   # a mod that is new in this MotorHub (the loader) is switched on too
+    finally:
+        if rec:   # Remove takes out files that are new in this version too
+            recording.write_json(record_path(), {**rec, "added": sorted(added)}, indent=1)
+    return "Updated. Start the game, or restart it if it was open."
 
 
 def install(w, hide, tls=None, zip_bytes=None, sha256=UE4SS_SHA256, step=lambda s: None):
@@ -429,44 +507,40 @@ def install(w, hide, tls=None, zip_bytes=None, sha256=UE4SS_SHA256, step=lambda 
     if not ue4ss_present(w):
         for f in ("dwmapi.dll", os.path.join("ue4ss", "UE4SS.dll")):   # the loader, not the folder: Remove leaves UE4SS.log
             if os.path.exists(os.path.join(w, f)) and f not in added:
-                raise RuntimeError(f"{f} is already in the game folder, from another tool. Remove it first, or install by hand.")
+                raise RuntimeError(f"{f} is already in the game folder, put there by another tool. Remove it there first, then try again.")
     z = None
     if not ue4ss_present(w):   # download and check first: a bad download leaves no backup and no change behind
         step(f"Downloading UE4SS {UE4SS_VERSION} from GitHub")
         data = zip_bytes if zip_bytes is not None else _download(tls)
         if hashlib.sha256(data).hexdigest() != sha256:
-            raise RuntimeError("The UE4SS download is not the expected file (checksum differs). Nothing was changed.")
+            raise RuntimeError("The UE4SS download doesn't match the expected file. Nothing was changed: try Install again.")
         z = zipfile.ZipFile(io.BytesIO(data))
         members = _members(z, w)
     step("Backing up the game folder")
     name = backup(w, step)
-    if z:
-        step("Unpacking UE4SS")
-        with z:
-            for i, rel in members:
-                to = os.path.join(w, rel)
-                os.makedirs(os.path.dirname(to), exist_ok=True)
-                with z.open(i) as src, open(to, "wb") as dst:
-                    shutil.copyfileobj(src, dst)
-                added.add(rel)
-        ours = True
-    step("Adding MotorHub's mod")
-    src = S.resource(os.path.join("ingame", MOD))
-    for root, _, names in os.walk(src):
-        for n in names:
-            rel = os.path.join(MODS, MOD, os.path.relpath(os.path.join(root, n), src))
-            os.makedirs(os.path.dirname(os.path.join(w, rel)), exist_ok=True)
-            shutil.copy2(os.path.join(root, n), os.path.join(w, rel))
-            added.add(rel)
-    write_hide(w, hide)
-    added.add(os.path.join(MODS, MOD, "hide.txt"))
-    if ours:
-        added.add(os.path.join(MODS, "mods.txt"))
-    _mods_txt(w, ours)
-    os.makedirs(mod_dir(), exist_ok=True)
-    recording.write_json(record_path(), {"game_dir": w, "installed": time.strftime("%Y-%m-%d %H:%M:%S"),
-                                         "ue4ss": UE4SS_VERSION if ours else None, "zip_sha256": sha256 if ours else None,
-                                         "backup": name, "added": sorted(added)}, indent=1)
+    try:   # the record is written even when a copy fails midway: Remove then takes out what got copied
+        if z:
+            step("Unpacking UE4SS")
+            with z:
+                for i, rel in members:
+                    to = os.path.join(w, rel)
+                    os.makedirs(os.path.dirname(to), exist_ok=True)
+                    added.add(rel)   # before the copy: a file cut short is still ours to remove
+                    with z.open(i) as src, open(to, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+            ours = True
+        step("Adding MotorHub's mods")
+        _copy_ours(w, added)
+        write_hide(w, hide)
+        added.add(os.path.join(MODS, MOD, "hide.txt"))
+        if ours:
+            added.add(os.path.join(MODS, "mods.txt"))
+        _mods_txt(w, ours)
+    finally:
+        os.makedirs(mod_dir(), exist_ok=True)
+        recording.write_json(record_path(), {"game_dir": w, "installed": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                             "ue4ss": UE4SS_VERSION if ours else None,
+                                             "backup": name, "added": sorted(added)}, indent=1)
     return "Installed. " + ("Add the launch option below in Steam, then start the game." if not WIN else "Start the game.")
 
 
@@ -487,12 +561,18 @@ def _remove(w, step):
         if p.startswith(real) and os.path.isfile(p):
             os.remove(p)
     if not rec.get("ue4ss"):   # UE4SS was there before MotorHub: only take MotorHub's mod out of its list
-        shutil.rmtree(os.path.join(w, MODS, MOD), ignore_errors=True)
+        for mod in OURS:
+            shutil.rmtree(os.path.join(w, MODS, mod), ignore_errors=True)
         if os.path.isfile(os.path.join(w, MODS, "mods.txt")):
             _mods_txt(w, False, add=False)
-    for f in ("live.txt", "live.txt.tmp", "show.txt", "show.txt.tmp"):   # written by feed(), not by Install
-        if os.path.isfile(os.path.join(w, MODS, MOD, f)):
-            os.remove(os.path.join(w, MODS, MOD, f))
+    # written by feed(), the HUD's edit mode (layout.txt), mods.py (load.txt) and the loader, not by Install
+    for mod, f in [(MOD, f) for f in ("live.txt", "live.txt.tmp", "show.txt", "show.txt.tmp", "layout.txt")] + \
+            [(LOADER, f) for f in ("load.txt", "load.txt.tmp", "known.txt", "result.txt")]:
+        if os.path.isfile(os.path.join(w, MODS, mod, f)):
+            os.remove(os.path.join(w, MODS, mod, f))
+    built = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(w))), "MotorTown", "Content", "Paks", "MotorHub_P.pak")
+    if os.path.isfile(built):   # Game mods' build (mods.py): without the loader its table copies are of no use
+        os.remove(built)
     for d in sorted({os.path.dirname(os.path.join(w, r)) for r in rec.get("added", [])}, key=len, reverse=True):
         while os.path.realpath(d).startswith(real) and os.path.isdir(d) and not os.listdir(d):   # folders MotorHub made, now empty
             os.rmdir(d)
@@ -506,7 +586,7 @@ def restore(w, name, step=lambda s: None):
     if game_running():
         raise RuntimeError("Close Motor Town first: its files can't be changed while it runs.")
     if name not in [b["name"] for b in backups()]:
-        raise ValueError(f"no backup named {name!r}")
+        raise ValueError(f"The backup {name} isn't there any more: pick another one from the list.")
     remove(w, step)
     src = os.path.join(backup_root(), name)
     with open(os.path.join(src, "backup.json"), encoding="utf-8") as f:
@@ -520,10 +600,10 @@ def restore(w, name, step=lambda s: None):
 
 
 def start(fn, *args, **kw):
-    """Runs install/remove/restore in the background; status() shows its step and the result."""
+    """Runs install/update/remove/restore in the background; status() shows its step and the result."""
     with _lock:
         if job["busy"]:
-            return {"ok": False, "message": "Already working on it."}
+            return {"ok": False, "message": "Already working on it: wait until it is done."}
         job.update(busy=True, step="Starting", error="", done="")
 
     def step(s):
@@ -545,13 +625,13 @@ def start(fn, *args, **kw):
 
 
 def action(body, settings, save, tls=None):
-    """POST /api/app do=ingame: cmd status, dir, hide, install, remove, restore. settings/save: app's settings.json;
+    """POST /api/app do=ingame: cmd status, dir, hide, install, update, remove, restore. settings/save: app's settings.json;
     tls: makes the TLS context for the download (only Install needs one)."""
     cmd = body.get("cmd") or "status"
     if cmd == "dir":
         w = win64(body.get("dir"))
         if not w:
-            return {"ok": False, "message": f"No {EXE} in that folder or its MotorTown/Binaries/Win64."}
+            return {"ok": False, "message": f"No {EXE} in that folder. Pick the game's main folder, or its MotorTown/Binaries/Win64 folder."}
         save(ingame_dir=w)
         settings = {**settings, "ingame_dir": w}
     w = find_game(settings.get("ingame_dir"))
@@ -571,6 +651,8 @@ def action(body, settings, save, tls=None):
         return {"ok": False, "message": "Motor Town's folder wasn't found: enter it above."}
     if cmd == "install":
         return start(install, w, hide, tls=tls() if callable(tls) else tls)
+    if cmd == "update":
+        return start(update, w)
     if cmd == "remove":
         return start(remove, w)
     if cmd == "restore":

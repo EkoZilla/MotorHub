@@ -52,7 +52,7 @@ def analyze(seconds: float = 60, run: int | None = None, lap: int | None = None,
             recording: str | None = None) -> dict:
     """Analyze driving: inputs, g peaks, engine/power curve/shift points, per-wheel
     temps/load/suspension (bottoming, topping out), cornering balance, braking and wheelspin.
-    Default window is the last `seconds`. Pass `run` (see list_runs) to analyze a whole run,
+    Default window is the last `seconds` of the current vehicle. Pass `run` (see list_runs) to analyze a whole run,
     and `lap` to restrict it to one lap/attempt (of `run`, else of the current run). Paused time is excluded.
     Pass `recording` (a name from list_recordings) to analyze a saved session instead of live data."""
     whole = run is not None or lap is not None   # a lap: all of it, also when it ended more than `seconds` ago
@@ -118,15 +118,13 @@ GOALS = ("race", "street", "offroad", "trucking", "towing")
 def advise(goal: str) -> dict:
     """Tuning advice inputs for a goal: race (track), street, offroad, trucking (cargo), towing
     (trailers). Returns the current run's analysis (symptoms) and the matching TUNING_GUIDE.md rules.
-    Telemetry has no setup data: ask the driver what is installed, and look up parts in the CSV at
-    `parts_csv` in the result (every game part with the stats it changes). Base advice on the symptoms first, then the goal;
+    Telemetry has no setup data: ask the driver what is installed. Base advice on the symptoms first, then the goal;
     say which changes to A/B test one at a time with mark_run / compare_runs."""
     if goal not in GOALS:
         return {"error": f"goal must be one of {GOALS}"}
     with open(S.resource("TUNING_GUIDE.md"), encoding="utf-8") as f:
         sections = {x.split("\n", 1)[0].strip(): "## " + x for x in f.read().split("\n## ")[1:]}
-    out = {"goal": goal, "guide": "\n".join(v for k, v in sections.items() if k.startswith("Reading") or k == goal),
-           "parts_csv": S.resource("parts.csv")}
+    out = {"goal": goal, "guide": "\n".join(v for k, v in sections.items() if k.startswith("Reading") or k == goal)}
     data, run = store.select(seconds=None)
     if data:
         a = S.analyze(data, run)

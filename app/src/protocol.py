@@ -86,9 +86,6 @@ def decode(data: bytes) -> dict:
         else:
             out[name] = vals[i:i + n]
         i += n
-    for v in vals:
-        if isinstance(v, float) and not math.isfinite(v):
-            raise DecodeError("non-finite float in core block")
 
     if payload_size >= 841:
         v = V11A.unpack_from(data, 153)
@@ -107,7 +104,19 @@ def decode(data: bytes) -> dict:
         out["combination_gross_weight_kg"] = a
         out["trailers_cargo_weight_kg"] = b
         out["trailer_count"] = c
+    if not _finite(out):
+        raise DecodeError("non-finite float in packet")
     return out
+
+
+def _finite(v) -> bool:
+    if isinstance(v, float):
+        return math.isfinite(v)
+    if isinstance(v, dict):
+        return all(_finite(x) for x in v.values())
+    if isinstance(v, (list, tuple)):
+        return all(_finite(x) for x in v)
+    return True
 
 
 # ---- encoder, used only by tests / the simulator --------------------------------
@@ -206,7 +215,7 @@ def make_packet(t, frame, rear_slip=1.0, layout="car", lap_period=20.0, vehicle=
         "acceleration_local_cm_s2": (150.0, lat * 100, 0.0),
         "engine_rpm": rpm, "engine_max_rpm": 8000.0, "current_gear": gear, "max_forward_gear": 6,
         "speed_kmh": spd, "throttle": thr, "brake": brk, "clutch": 0.0,
-        "steering": 0.5 if corner else 0.0, "handbrake": 0, "flags": 0x02 | 0x20 * 0,
+        "steering": 0.5 if corner else 0.0, "handbrake": 0, "flags": 0x02,
         "fuel_ratio": 0.8,
         "flags2": 0x08 | (0x10 if rpm > 7800 else 0), "autopilot_mode": 0, "turn_signal": 0,
         "transmission_type": 0, "fuel_type": 1, "mission_type": 4, "weather": 0,

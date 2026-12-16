@@ -7,8 +7,11 @@ Binds to 127.0.0.1 only. Nothing leaves your machine.
 import json
 import os
 import re
+import select
+import socket
 import sys
 import threading
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -45,6 +48,29 @@ def tilde(path):
     return "~" + path[len(home):] if path.startswith(home + os.sep) else path
 
 
+def lan_ip():
+    """This PC's address on the local network (what the game on another PC sends to). No packet is sent."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))    # a documentation address: only picks the route
+            return s.getsockname()[0]
+    except OSError:
+        return None
+
+
+def receiver_info(store):
+    """Where game data is received and what has arrived: the setup steps (welcome window) in the app and the
+    browser, and Settings' live line. None without a receiver."""
+    r = getattr(store, "receiver", None)
+    if not r:
+        return None
+    st = store.status()
+    return {"bind": r.bind, "only": r.only, "port": r.port, "lan_ip": None if r.bind.startswith("127.") else lan_ip(),
+            "os": "windows" if os.name == "nt" else sys.platform,
+            "rx": {"ok": st["packets_ok"], "bad": st["packets_rejected"], "error": st["last_error"],
+                   "age": st["seconds_since_last_packet"], "from": r.last_from, "ignored": r.ignored, "ignored_from": r.ignored_from}}
+
+
 def export_dashboard(doc):
     """Save one dashboard as dashboards/<name>.json to share; the same name is overwritten. Returns the path."""
     if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
@@ -59,7 +85,53 @@ def export_dashboard(doc):
     return path
 
 
+class Feed:
+    """What the push stream (/api/stream) sends, made once for all its clients: /api/live's and /api/full's bodies
+    as server-sent events, made again only when the data changed."""
+    KEEPALIVE_S = 15      # a comment line after this long without an event, so a dead connection is noticed
+
+    def __init__(self, store):
+        self.store = store
+        self.lock = threading.Lock()
+        self._live = self._full = (None, None)
+
+    @staticmethod
+    def event(name, obj):
+        return f"event: {name}\ndata: {json.dumps(obj)}\n\n".encode()
+
+    def live(self):
+        """(key, event): new key = something the page shows changed (a packet, receiving, recording)."""
+        st = self.store.status()
+        key = json.dumps({k: v for k, v in st.items() if k != "seconds_since_last_packet"}, sort_keys=True)
+        with self.lock:
+            if self._live[0] != key:
+                self._live = (key, self.event("live", {"status": st, "snap": self.store.snapshot()}))
+            return self._live
+
+    def full(self):
+        """(key, event): new key = a new packet (the page's own key: frame, time and flags)."""
+        with self.store.lock:
+            p = self.store.latest
+            key = p and (p.get("frame_number"), p.get("timestamp_us"), p.get("flags"), p.get("flags2"))
+        with self.lock:
+            if self._full[0] != key or self._full[1] is None:
+                self._full = (key, self.event("full", self.store.full()))
+            return self._full
+
+
+def _gone(sock):
+    """The client closed the connection (it sends nothing else on a stream)."""
+    try:
+        if not select.select([sock], [], [], 0)[0]:
+            return False
+        return not sock.recv(512)
+    except (OSError, ValueError):
+        return True
+
+
 def make_handler(store):
+    feed = Feed(store)
+
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -76,6 +148,56 @@ def make_handler(store):
                 self.wfile.write(body)
             except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
                 pass   # the page is gone already, e.g. the overlay window replaced by its own Lock
+
+        def _stream(self, hz, with_full):
+            """Server-sent events until the client goes: 'live' (as /api/live) when it changed, at most hz a second;
+            'full' (as /api/full) on a new packet, at most 5 a second. Nothing new: nothing sent but a keep-alive.
+            One thread per client (ThreadingHTTPServer); it waits on the store's packet signal, so the receiver
+            never waits for a client."""
+            gap = 1 / min(max(hz or 20, 1), 30)
+            self.close_connection = True
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            sock, out = self.connection, self.wfile
+            live_k = full_k = object()          # nothing sent yet: the first of each goes at once
+            next_live = next_full = 0.0
+            last_write = time.monotonic()
+            try:
+                out.write(b"retry: 1000\n\n")   # reconnect after a second when the app restarts
+                out.flush()
+                while True:
+                    seen = store.rx_count + store.bad_count
+                    now = time.monotonic()
+                    wait = None                  # something new waits for its turn: sleep only that long
+                    k, ev = feed.live()
+                    if k != live_k:
+                        if now >= next_live:
+                            out.write(ev); live_k, next_live, last_write = k, now + gap, now
+                        else:
+                            wait = next_live - now
+                    if with_full:
+                        k, ev = feed.full()
+                        if k != full_k:
+                            if now >= next_full:
+                                out.write(ev); full_k, next_full, last_write = k, now + 0.2, now
+                            else:
+                                wait = min(wait or 1, next_full - now)
+                    if now - last_write > Feed.KEEPALIVE_S:
+                        out.write(b": keep-alive\n\n"); last_write = now
+                    out.flush()
+                    if wait is not None:
+                        time.sleep(wait)
+                    else:                        # a new packet, or a quarter second (receiving / recording time)
+                        with store.news:
+                            store.news.wait_for(lambda: store.rx_count + store.bad_count != seen, 0.25)
+                    if _gone(sock):
+                        break
+            except (OSError, ValueError):        # the page went (closed, reloaded): this thread ends with it
+                pass
+            except Exception:                    # a bug: end this stream (the page reconnects), keep the server
+                S.log("dashboard stream error:", traceback.format_exc().rstrip())
 
         def _host_ok(self):
             return self.headers.get("Host", "").rsplit(":", 1)[0] in ALLOWED_HOSTS
@@ -111,6 +233,8 @@ def make_handler(store):
                 if u.path == "/tires.js":   # tire colours, shared by both pages
                     with open(S.resource("tires.js"), "rb") as f:
                         return self._send(200, f.read(), "text/javascript")
+                if u.path == "/api/stream":
+                    return self._stream(self._int(q, "hz"), q.get("full", ["1"])[0] != "0")
                 if u.path == "/api/live":
                     return self._send(200, {"status": store.status(), "snap": store.snapshot()})
                 if u.path == "/api/full":
@@ -132,7 +256,9 @@ def make_handler(store):
                     app = sys.modules.get("app")
                     return self._send(200, {"app": bool(app), "version": S.VERSION, "update": app and app.update,
                                             "updated": app and app.updated, "checked": app and app.checked,
-                                            "settings": app and app.settings_info(),
+                                            "settings": app and app.settings_info(), "receiver": receiver_info(store),
+                                            "test": app and app.test_data(),   # Send test data: the setup steps don't count it
+                                            "welcome": app and app.welcome_due(),   # browser only: the page remembers it
                                             "overlay": app and app.hud_state()})
                 if u.path == "/api/runs":
                     return self._send(200, self._src(q).run_list())

@@ -7,7 +7,7 @@
     motorhub --simulate ...   send fake telemetry (motorhub --simulate --help)
 
 From source: `python3 motorhub.pyw` (Linux), double-click or `python motorhub.pyw` (Windows). It switches to the
-project's ./venv when there is one. The code is in app/src, the Rust HUD in hud/.
+project's ./venv when there is one. The code is in app/src.
 """
 import os
 import signal
@@ -37,9 +37,21 @@ def main():
         os.execv(py, [py, os.path.abspath(__file__), *args])
     sys.path.insert(0, os.path.join(HERE, "app", "src"))   # source; the built app has these modules bundled
     cmd, sys.argv[1:] = (args[0] if args else ""), args[1:]
-    if cmd in ("", "--dashboard", "--mcp"):
-        import store
-        store.start_log({"": "app", "--dashboard": "dashboard", "--mcp": "mcp"}[cmd])
+    if cmd not in ("", "--dashboard", "--mcp"):
+        return run(cmd)
+    import store
+    store.start_log({"": "app", "--dashboard": "dashboard", "--mcp": "mcp"}[cmd])   # its last line says why it closed
+    try:
+        run(cmd)
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            store.closing(f"error: {e.code}")
+        raise
+    if cmd == "--mcp":
+        store.closing("Claude closed the connection")   # stdin ended
+
+
+def run(cmd):
     if cmd == "--mcp":
         import server
         server.main()
