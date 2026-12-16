@@ -6,7 +6,7 @@ Everything beyond the quick setup in the [README](../README.md), one page per to
 - [Game on another PC](guide/network.md): MotorHub on a second PC or laptop, firewall, finding addresses, when no data arrives.
 - [Dashboards, window and look](guide/dashboards.md): editing and adding panels, new dashboards, sharing them, window size, the look and the side menu.
 - [Recording sessions](guide/recordings.md): saving your drives, what is in a recording, looking at it and comparing runs later.
-- [Claude and tuning](guide/claude.md): asking Claude about your driving, what it needs, adding it to Claude Code or Desktop, its tools, the tuning loop, the parts list.
+- [Claude and tuning](guide/claude.md): asking Claude about your driving, what it needs, adding it to Claude Code or Desktop, its tools, the tuning loop.
 - [Your files, logs and updates](guide/files.md): the `MotorHub` folder, the logs to send with a problem, the update check, checking a download.
 
 **Mods**

@@ -93,15 +93,15 @@ All in the [docs](docs/) folder; [docs/GUIDE.md](docs/GUIDE.md) lists every page
 | Page | What's in it |
 |---|---|
 | [Game on another PC](docs/guide/network.md) | MotorHub on a second PC, firewall, when no data arrives |
-| [Dashboards, window and look](docs/guide/dashboards.md) | Editing, adding and sharing dashboards, window size, the two looks |
+| [Dashboards, window and look](docs/guide/dashboards.md) | Editing, adding and sharing dashboards, window size, the look |
 | [Recording sessions](docs/guide/recordings.md) | Saving drives as CSV + JSON, opening and comparing them later |
-| [Claude and tuning](docs/guide/claude.md) | Asking Claude, its requirements and tools, the tuning loop, the parts list |
+| [Claude and tuning](docs/guide/claude.md) | Asking Claude, its requirements and tools, the tuning loop |
 | [Your files, logs and updates](docs/guide/files.md) | The `MotorHub` folder, logs for bug reports, the update check, checking a download |
 | [HUD over the game](docs/guide/overlay.md) | The see-through strip over a windowed game |
 | [HUD inside the game](docs/guide/hud-in-game.md) | The optional UE4SS mod: install, what it shows and hides, remove |
 | [Other people's mods side by side](docs/guide/game-mods.md) | Game mods: one built mod, load order, multiplayer, shared mod lists |
 | [Hosting a server](docs/guide/server.md) | A Motor Town dedicated server on this PC, with your mods |
-| [Making mods for MotorHub](docs/MODDING.md) | For mod makers: pak and text mods, new cars and items, dealers |
+| [Making mods for MotorHub](docs/MODDING.md) | For mod makers: pak and text mods, new cars and items, dealers; new to modding: the [Modder's Handbook](https://motortown-handbook.pages.dev/) (unofficial) |
 | [Terminal, source and build](docs/guide/advanced.md) | Command-line modes, running from source, building, environment variables |
 
 ## License

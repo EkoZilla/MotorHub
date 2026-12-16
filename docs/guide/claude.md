@@ -1,6 +1,6 @@
 # Claude and tuning
 
-Asking Claude about your driving, its tools, the tuning loop and the parts list.
+Asking Claude about your driving, its tools and the tuning loop.
 
 ## Claude
 Without Claude, MotorHub needs no account and nothing leaves your PC (apart from the update check below).

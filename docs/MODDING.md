@@ -5,7 +5,7 @@ This is for people who make Motor Town mods. Players only need the **Game mods**
 MotorHub's **Game mods** page lets several mods run side by side and survive game updates. Most mods that add parts, vehicles, cargo or items work with it as they are. A few small habits make them work better, and a **text mod** lets you make simple changes without building a pak at all.
 
 > [!NOTE]
-> This page explains how MotorHub treats mods, not the game's own data. If you need more detail (the game's table, row and field names, dealer spots, worked examples), contact me ([EkoZilla](https://github.com/EkoZilla) on GitHub) or [open an issue on GitHub](https://github.com/EkoZilla/MotorHub/issues).
+> This page explains how MotorHub treats mods, not the game's own data. For the game's own files and tools, see the [Motor Town Modder's Handbook](https://motortown-handbook.pages.dev/). If you need more on MotorHub's side (table, row and field names it uses, dealer spots, worked examples), contact me ([EkoZilla](https://github.com/EkoZilla) on GitHub) or [open an issue on GitHub](https://github.com/EkoZilla/MotorHub/issues).
 
 **Experimental:** this depends on how the game loads its tables. A game update can change that until MotorHub is updated.
 
