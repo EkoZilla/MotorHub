@@ -14,7 +14,33 @@ Mods that add parts, vehicles, cargo or items usually ship their own copy of the
 - **Find the mod that crashes the game:** if the game switched MotorHub off after a crash at start, **Find the mod** backs up your saves (in `MotorHub/mods`), switches half of the mods off, and asks after each game start whether it crashed, until one mod is left; that one is switched off.
 - Mods packed for UE5's IoStore (`.utoc`/`.ucas`) and mods with an encrypted file list can't be built in; the page says so.
 
-**Making a mod for it.** A pak mod keeps its rows in a table of its own (for example `VehicleParts_MyMod`), not in a copy of the game's tables, and names its rows so no other mod uses the same names (`MyMod_TurboV8`). A text mod is a file `Name.mhmod` in the mods folder, one line each; next to a pak with the same name, it adds to that pak's mod:
+## Adding a mod
+
+There's no download button: get the mod where its maker shares it, then:
+
+1. Once: **Mods** > **In the game** > **Install** (UE4SS, MotorHub's HUD and the mod loader).
+2. **Mods** > **Game mods** > **Open mods folder** (`MotorHub/mods`), and put the mod's files in. Unpack a `.zip` or `.7z` first: MotorHub doesn't open archives.
+3. The mod shows in the list, switched on, at the end of the load order. Change the order with the arrows if its maker asks for one.
+4. Close the game if it's open: MotorHub builds as soon as it is (or press **Build now**).
+5. Start the game. If the page says so, switch **MotorHub** on in the game's own **MOD** menu (the first time, and when the built pak's size changes).
+6. Load your save. After the start, the page shows what each mod did and any notes.
+
+To update a mod, replace its files; to remove one, switch it off or delete its files. Both apply at the next game start.
+
+### Folders and packs with several paks
+
+MotorHub looks through the mods folder and every folder in it, however deep, so a pack can stay in its own folder:
+
+- **Every `.pak` is a mod of its own.** `BigPack/Trucks_P.pak` and `BigPack/Trailers_P.pak` show as two mods, `BigPack/Trailers_P` and `BigPack/Trucks_P`, each with its own switch, place in the order and notes.
+- **New mods go to the end, by name**, folder first, so a pack's paks stay together in alphabetical order. If the pack's maker gives an order, set it once with the arrows; MotorHub keeps it.
+- **Files belong together when they have the same name in the same folder**: `Trucks_P.pak` with its `.sig` and a `Trucks_P.mhmod`. The same name in another folder is another mod.
+- Everything else in the folder (readmes, pictures) is ignored.
+- A shared mod list names each file with its folder, so whoever imports it needs the same folders; the import says which files are missing or in another place.
+- A pack built for UE5's IoStore (`.utoc`/`.ucas` next to each pak) can't be built in; the page says so for each one.
+
+## Making a mod for it
+
+A pak mod keeps its rows in a table of its own (for example `VehicleParts_MyMod`), not in a copy of the game's tables, and names its rows so no other mod uses the same names (`MyMod_TurboV8`). A text mod is a file `Name.mhmod` in the mods folder, one line each; next to a pak with the same name, it adds to that pak's mod:
 
 ```
 name Cheaper trucks

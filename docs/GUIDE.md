@@ -12,7 +12,7 @@ Everything beyond the quick setup in the [README](../README.md), one page per to
 **Mods**
 - [HUD over the game](guide/overlay.md): the see-through strip on top of a windowed game: placing, locking, what it shows.
 - [MotorHub's HUD inside the game](guide/hud-in-game.md) (optional, experimental): installing UE4SS and the HUD mod, what it shows and hides, editing its layout, removing it.
-- [Other people's mods side by side](guide/game-mods.md) (optional, experimental): the mods folder, how MotorHub builds them into one, load order, multiplayer, sharing a mod list, finding a crashing mod, text mods.
+- [Other people's mods side by side](guide/game-mods.md) (optional, experimental): adding a mod, folders with several paks, the mods folder, how MotorHub builds them into one, load order, multiplayer, sharing a mod list, finding a crashing mod, text mods.
 - [Hosting a server](guide/server.md) (optional, experimental): a dedicated server on this PC, with your mods.
 
 **For mod makers and developers**

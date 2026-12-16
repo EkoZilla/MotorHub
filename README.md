@@ -29,6 +29,10 @@ optional in-game HUD).
   also in fullscreen. It installs the UE4SS mod loader; see the [guide](docs/guide/hud-in-game.md).
   When a new MotorHub brings a newer version of its in-game mod, it tells you and updates it with one
   click (**Update**); it never changes the game's files by itself.
+- **Optional, experimental: other people's mods side by side** (Mods > Game mods): drop mods into a folder
+  and MotorHub builds them into one, merged by its own mod loader, so mods that add parts, vehicles or cargo
+  stop overwriting each other and survive game updates. How to add one: [Game mods guide](docs/guide/game-mods.md);
+  a dedicated server with the same mods: [Hosting a server](docs/guide/server.md).
 - **Clean, light look** with a menu of round icons (dashboards at the top; Mods, Settings and Claude
   at the bottom), a short opening animation and pages that slide in; it stays still if your system is set
   to reduce motion.
@@ -99,7 +103,7 @@ All in the [docs](docs/) folder; [docs/GUIDE.md](docs/GUIDE.md) lists every page
 | [Your files, logs and updates](docs/guide/files.md) | The `MotorHub` folder, logs for bug reports, the update check, checking a download |
 | [HUD over the game](docs/guide/overlay.md) | The see-through strip over a windowed game |
 | [HUD inside the game](docs/guide/hud-in-game.md) | The optional UE4SS mod: install, what it shows and hides, remove |
-| [Other people's mods side by side](docs/guide/game-mods.md) | Game mods: one built mod, load order, multiplayer, shared mod lists |
+| [Other people's mods side by side](docs/guide/game-mods.md) | Game mods: adding a mod, packs in folders, one built mod, load order, multiplayer, shared mod lists |
 | [Hosting a server](docs/guide/server.md) | A Motor Town dedicated server on this PC, with your mods |
 | [Making mods for MotorHub](docs/MODDING.md) | For mod makers: pak and text mods, new cars and items, dealers; new to modding: the [Modder's Handbook](https://motortown-handbook.pages.dev/) (unofficial) |
 | [Terminal, source and build](docs/guide/advanced.md) | Command-line modes, running from source, building, environment variables |
