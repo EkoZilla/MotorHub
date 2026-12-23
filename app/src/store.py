@@ -8,12 +8,15 @@ import errno
 import math
 import os
 import platform
+import re
+import shutil
 import signal
 import socket
-import statistics as st
+import subprocess
 import sys
 import threading
 import time
+import traceback
 from collections import deque
 
 import protocol
@@ -28,21 +31,21 @@ G = 9.81
 
 
 _log_file = None             # MotorHub/logs/<start>_<mode>.log once start_log() ran
-_log_lock = threading.Lock()
+_log_lock = threading.RLock()   # R: a signal's log() can land in the middle of the main thread's own
 
 
 def log(*a):
     line = " ".join(str(x) for x in a)
     try:
         print(line, file=sys.stderr, flush=True)
-    except (OSError, ValueError, AttributeError):   # windowed Windows app: no console
+    except (OSError, ValueError, AttributeError, RuntimeError):   # windowed Windows app: no console; a signal's line inside another
         pass
     if _log_file:
         with _log_lock:
             try:
                 _log_file.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
                 _log_file.flush()
-            except (OSError, ValueError):
+            except (OSError, ValueError, RuntimeError):
                 pass
 
 
@@ -77,7 +80,6 @@ def start_log(mode, keep=20):
     crashes (faulthandler, e.g. inside the window libraries). Keeps the newest `keep` files."""
     global _log_file
     import faulthandler
-    import traceback
     import recording
     d = os.path.join(recording.data_dir(), "logs")
     try:
@@ -112,6 +114,55 @@ def resource(name):
     return os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), name)
 
 
+# ---- programs MotorHub starts (test data, Claude, the HUD, SteamCMD) ----
+
+WIN = sys.platform == "win32"
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if WIN else 0
+TERMINALS = (["konsole", "--nofork", "-e"], ["xterm", "-e"], ["gnome-terminal", "--wait", "--"])
+
+
+def running(proc):
+    return proc is not None and proc.poll() is None
+
+
+def kill(proc):
+    """Ends a program MotorHub started, with what it started (Linux: its process group; Windows: its process tree)."""
+    if not running(proc):
+        return
+    if WIN:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, creationflags=NO_WINDOW)
+    else:
+        try:
+            os.killpg(proc.pid, 15)
+        except ProcessLookupError:
+            pass
+
+
+def terminal_cmd(cmd, keep=False, term=None):
+    """The command that runs cmd in a new terminal window, or None (Linux) when no terminal program is there.
+    keep: the window stays open at the end, so an error can be read. Windows: a string; cmd /s strips only the outer
+    quotes, so each quoted argument stays whole, an & in a path (the account name) too."""
+    if WIN:
+        q = lambda a: a if re.fullmatch(r"[\w+\-.:/\\=]+", a) else f'"{a}"'
+        return f'cmd /s /{"k" if keep else "c"} "' + " ".join(map(q, cmd)) + '"'
+    term = term or next((t for t in TERMINALS if shutil.which(t[0])), None)
+    if not term:
+        return None
+    return term + (["sh", "-c", '"$@"; echo; read -p "Press Enter to close this window. " _', "sh"] if keep else []) + cmd
+
+
+def open_terminal(cmd, keep=False):
+    """Runs cmd in a new terminal window: its Popen, or the message to show when there is no terminal program."""
+    line = terminal_cmd(cmd, keep)
+    if line is None:
+        return (f"No terminal found: install one of {', '.join(t[0] for t in TERMINALS)}, "
+                f"or run this in a terminal yourself: {subprocess.list2cmdline(cmd)}")
+    if WIN:
+        return subprocess.Popen(line, creationflags=subprocess.CREATE_NEW_CONSOLE)
+    return subprocess.Popen(line, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                            start_new_session=True)
+
+
 def from_env(bind=None):
     """Store + running UDP receiver, configured by MT_PORT, MT_BIND (wins over `bind`), MT_FORWARD, MT_HISTORY_S, MT_RECORD_DIR."""
     st = Store(history_s=int(os.environ.get("MT_HISTORY_S", "1200")), record_dir=os.environ.get("MT_RECORD_DIR") or None)
@@ -131,6 +182,62 @@ def r(x, n=2):
 
 def mean(v):
     return sum(v) / len(v) if v else None
+
+
+def pstdev(v):
+    """Population standard deviation in floats (statistics.pstdev works in exact fractions: ~4x slower, same rounded result)."""
+    m = math.fsum(v) / len(v)
+    return math.sqrt(math.fsum((x - m) ** 2 for x in v) / len(v))
+
+
+class Job(dict):
+    """A task that runs in the background while the page polls its state: busy, step, error, plus the given fields.
+    A dict, so status() hands it to the page as it is; reads and writes go through lock (an RLock: callers may hold it)."""
+
+    def __init__(self, name, thread=None, lock=None, **fields):
+        super().__init__(busy=False, step="", error="", **fields)
+        self.name, self.thread, self.fields = name, thread or name, fields
+        self.lock = lock or threading.RLock()
+
+    def set(self, **kw):
+        with self.lock:
+            self.update(kw)
+
+    def state(self):
+        with self.lock:
+            return dict(self)
+
+    def start(self, work, what="", **reset):
+        """begin() + run(): False (nothing started) while one runs."""
+        if not self.begin(**reset):
+            return False
+        self.run(work, what)
+        return True
+
+    def try_start(self, fn, *args, **kw):
+        """For a page's button: runs fn(*args, step=..., **kw) in the background. {"ok": True}, or why not."""
+        if not self.start(lambda step: fn(*args, step=step, **kw), fn.__name__):
+            return {"ok": False, "message": "Already working on it: wait until it is done."}
+        return {"ok": True}
+
+    def begin(self, **reset):
+        """Marks the job busy; False while one runs. reset: fields set now, after the given ones' defaults."""
+        with self.lock:
+            if self["busy"]:
+                return False
+            self.update(busy=True, step="Starting", error="", **{**self.fields, **reset})
+            return True
+
+    def run(self, work, what=""):
+        """Runs work(step) in a thread (after begin()); its result is the done message where the job has a done field."""
+        def run():
+            try:
+                msg = work(lambda s: self.set(step=s))
+                self.set(busy=False, step="", **({"done": msg} if "done" in self else {}))
+            except Exception as e:
+                log(f"{self.name}: {what or getattr(work, '__name__', 'job')} failed: {e!r}")
+                self.set(busy=False, step="", error=str(e))
+        threading.Thread(target=run, daemon=True, name=self.thread).start()
 
 
 class Store:
@@ -180,8 +287,13 @@ class Store:
                 return
             if self.paused:
                 return
+            ws = p["wheels"]   # a car still spawning sends every wheel at 0,0: its run would get a layout with no sides
+            if ws and all(abs(w["local_forward_m"]) < 0.01 and abs(w["local_right_m"]) < 0.01 for w in ws):
+                return
             t = p["timestamp_us"] / 1e6
             if self._last_kept_t is not None and t < self._last_kept_t:
+                if t > self._last_kept_t - 1.0:   # packets that swapped places on the way (Wi-Fi): the older one is dropped
+                    return
                 self._new_run(p, "auto: clock went backwards")
             run = self._ensure_run(p)
             lap = self._track_laps(p, run["id"])   # every packet: a lap ends at its packet, not at the next kept sample
@@ -339,8 +451,7 @@ class Store:
             p = self.latest
             if p is None:
                 return {"error": "no packets received yet"}
-            ws = p.get("wheels", [])   # the run's layout, unless the vehicle changed since (while paused, or between kept samples)
-            lay = self._cur_run["layout"] if self._cur_run and len(self._cur_run["layout"]["labels"]) == len(ws) else make_layout(ws)
+            lay = self._layout()
             wheels = {}
             for i, w in enumerate(p.get("wheels", [])):
                 wheels[lay["labels"][i]] = {
@@ -374,11 +485,18 @@ class Store:
                          "best_lap_s": r(p.get("best_lap_s"), 3)},
             }
 
+    def _layout(self):
+        """The latest packet's wheel layout: the run's, unless the vehicle changed since (while paused, or between kept
+        samples). Call with the lock held."""
+        ws = self.latest.get("wheels", [])
+        lay = self._cur_run and self._cur_run["layout"]
+        return lay if lay and len(lay["labels"]) == len(ws) else make_layout(ws)
+
     def full(self):
         """Every decoded field of the latest packet, plus readable enum/flag names."""
         with self.lock:
             p = self.latest
-            lay = self._cur_run["layout"] if self._cur_run else None
+            labels = p and self._layout()["labels"]
         if p is None:
             return {"error": "no packets received yet"}
         o = _jsonable(p)
@@ -386,8 +504,7 @@ class Store:
         if "flags2" in p:
             o["flag2_names"] = protocol.flag_names(p["flags2"], protocol.FLAGS2)
             o["enum_names"] = {k: protocol.enum_name(k, p[k]) for k in protocol.ENUMS}
-            labels = (lay or make_layout(p["wheels"]))["labels"]
-            o["wheels"] = [dict(w, label=labels[i] if i < len(labels) else str(i),
+            o["wheels"] = [dict(w, label=labels[i],
                                 surface_name=protocol.enum_name("surface", w["surface"]))
                            for i, w in enumerate(p["wheels"])]
             ax = p["acceleration_local_cm_s2"]
@@ -520,6 +637,27 @@ def analyze(data, run):
     return out
 
 
+_analyzed = []                   # [(key, first sample, last sample, result)], newest last: analyze_cached()
+_analyzed_lock = threading.Lock()
+
+
+def analyze_cached(data, run):
+    """analyze() for the dashboard's polls, which ask every few seconds: the same samples (the very same objects, and
+    as many) and the same run give the earlier result, so nothing new is ever missed. The result must not be changed."""
+    if not data:
+        return analyze(data, run)
+    key = (run["id"], run["label"], run["notes"], run["vehicle_name"], len(data))
+    with _analyzed_lock:
+        for k, first, last, res in _analyzed:
+            if k == key and first is data[0] and last is data[-1]:
+                return res
+    res = analyze(data, run)
+    with _analyzed_lock:
+        _analyzed.append((key, data[0], data[-1], res))
+        del _analyzed[:-8]       # a few: live, a recording, compare's two runs
+    return res
+
+
 def engine_section(data, dts, total):
     cool = [s["cool"] for s in data]
     top_gear = max(s["maxgear"] for s in data)
@@ -557,7 +695,6 @@ def engine_section(data, dts, total):
 
 
 def wheel_section(data, dts, lay):
-    total = sum(dts)
     res = {}
     n = len(lay["labels"])
     for i in range(n):
@@ -571,7 +708,7 @@ def wheel_section(data, dts, lay):
             "tire_c": {"avg": r(mean(temps), 1), "max": r(max(temps), 1)},
             "brake_c_max": r(max(w[4] for w in ws), 0),
             "load_n": {"avg": r(mean(loads), 0), "max": r(max(loads), 0) if loads else None,
-                       "stdev": r(st.pstdev(loads), 0) if len(loads) > 2 else None},
+                       "stdev": r(pstdev(loads), 0) if len(loads) > 2 else None},
             "susp_ratio_avg": r(mean(sus), 2),
             "bottomed_pct": r(100 * sum(1 for x in sus if x > 0.95) / len(sus), 1),
             "topped_out_pct": r(100 * sum(1 for x in sus if x < 0.05) / len(sus), 1),
@@ -684,6 +821,7 @@ class Receiver(threading.Thread):
         self.only = None                   # sender IPv4 to accept (Settings: one game PC); None = anyone who reaches the port
         self.last_from = None              # for Settings' live status: who sent the last packet let in,
         self.ignored, self.ignored_from = 0, None   # and packets dropped by `only` (count, last sender)
+        self.tripped = set()               # errors in ingest, logged once each
         self.forward = None
         if forward:
             h, p = forward.rsplit(":", 1)
@@ -745,4 +883,10 @@ class Receiver(threading.Thread):
                     sock.sendto(data, self.forward)
                 except OSError:
                     pass
-            self.store.ingest(data)
+            try:
+                self.store.ingest(data)
+            except Exception:                  # a bug: said once, and the next packet still comes in
+                e = traceback.format_exc().rstrip()
+                if e not in self.tripped and len(self.tripped) < 20:
+                    self.tripped.add(e)
+                    log("packet not handled:", e)

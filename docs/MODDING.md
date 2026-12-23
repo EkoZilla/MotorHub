@@ -2,7 +2,7 @@
 
 This is for people who make Motor Town mods. Players only need the **Game mods** part of the [guide](guide/game-mods.md).
 
-MotorHub's **Game mods** page lets several mods run side by side and survive game updates. Most mods that add parts, vehicles, cargo or items work with it as they are. A few small habits make them work better, and a **text mod** lets you make simple changes without building a pak at all.
+MotorHub's **Game mods** page lets several mods run side by side, on top of the game's current tables. Most mods that add parts, vehicles, cargo or items work with it as they are. A few small habits make them work better, and a **text mod** lets you make simple changes without building a pak at all.
 
 > [!NOTE]
 > This page explains how MotorHub treats mods, not the game's own data. For the game's own files and tools, see the [Motor Town Modder's Handbook](https://motortown-handbook.pages.dev/). If you need more on MotorHub's side (table, row and field names it uses, dealer spots, worked examples), contact me ([EkoZilla](https://github.com/EkoZilla) on GitHub) or [open an issue on GitHub](https://github.com/EkoZilla/MotorHub/issues).
@@ -11,7 +11,7 @@ MotorHub's **Game mods** page lets several mods run side by side and survive gam
 
 ## How MotorHub loads mods
 
-1. **Mods live in MotorHub's mods folder** (`MotorHub/mods`, opened with **Open mods folder**), not in the game's `Paks` folder. A mod is a `.pak`, a text mod `Name.mhmod`, or both with the same name.
+1. **Mods live in MotorHub's mods folder** (`MotorHub/mods`, opened with **Add mod**), not in the game's `Paks` folder. A mod is a `.pak`, a text mod `Name.mhmod`, or both with the same name.
 2. **MotorHub builds one pak**, `MotorHub_P.pak`, from every switched-on mod, in the player's load order. The files are copied byte for byte (nothing is unpacked or recompressed), so compressed mods work too. When two mods have the same file (a model, a texture), the later one in the order wins, and the page lists it.
 3. **Copies of the game's tables are set aside.** If your pak contains its own copy of one of the game's tables, at the same path as the game's, MotorHub moves it to a folder of its own inside the built pak. That way it never hides the game's own table.
 4. **The loader merges rows when the game starts**, before a save loads. MotorHub's loader is a small mod that **In the game** installs. It takes the game's current tables as the starting point and adds:
@@ -21,14 +21,16 @@ MotorHub's **Game mods** page lets several mods run side by side and survive gam
 5. **Clashes are decided, never silent.** A row two mods both add stays with the one loaded first, unless the later mod says it may replace it (`replace`, below). Rows that both the game and your copy have, but with different values, keep the game's version unless the player picks **use the mod's** for your mod.
 6. **Multiplayer:** with **Without mods** (the default), everything the loader added is taken back out before the player joins a server, and the loader doesn't change a server's world.
 
-Because the game's tables are the starting point every time, a game update that adds or changes rows doesn't need a new version of your mod.
+Because the game's tables are the starting point every time, rows a game update adds or changes stay in.
+
+**After a game update, your pak's tables aren't loaded** until the player replaces the file or picks **Load it anyway**. An update can change a row type's fields, and a table cooked for the old ones then crashes the game while it loads. So cook your tables again with the new game's mappings and share a new file after an update that changes them; if it didn't, tell your players that **Load it anyway** is fine. Text mods aren't held back.
 
 ## Pak mods: what works best
 
 **Put your rows in a table of your own.** Don't ship a changed copy of the game's table.
 - Name the table after the game table it adds to, plus your mod's name: `<GameTable>_MyMod`.
 - The loader adds its rows to the game table that has the same **row type** (row structure). If two game tables share that row type, it picks the one whose name is in your table's path.
-- **Your own table:** survives updates, adds to other mods, and needs nothing extra from you.
+- **Your own table:** adds to other mods and never undoes the game's own changes.
 - **A copy of a game table:** still works, because MotorHub sets it aside and the loader adds the rows the game hasn't got. But your changes to rows the game also has only apply when the player picks **use the mod's**. And after a game update, those rows go back to your old values.
 
 **Give your rows names no one else will use.** Start them with your mod's name: `MyMod_TurboV8`, not `TurboV8`. A row name two mods both use goes to whichever is loaded first.
@@ -73,7 +75,7 @@ replace OtherMod
 | `set <table> <row> <field> <value>` | Changes one value in one row. The value can be a number, `true`/`false`, or text. For a value inside another, write `a.b` as the field. |
 | `copy <table> <row> <new row>` | Adds a new row, copied from a row the table already has (the game's or another mod's). Pair it with `set` lines to change the copy. |
 | `table <asset path>` | Adds the rows of a table in a pak (yours or another's), like a pak mod's own table. Use it when MotorHub doesn't spot your table by its name. |
-| `dealer <spot> <row>` | Makes one dealer spot in the game's map sell this vehicle row instead of its own, in single player, once the spot's own vehicle is sold. Only some spots can be changed: ask for the list (see the note at the top). |
+| `dealer <spot> <row>` | Makes one dealer spot in the game's map sell this vehicle row instead of its own, in single player. Only some spots can be changed: ask for the list (see the note at the top). |
 | `replace <mod>` | Lets this mod take rows another mod added first, and change values it set. Use the other mod's name in the mods folder (its file name without the extension), `game` for the game's own rows, or `*` for anyone's. |
 
 **Notes on the lines:**

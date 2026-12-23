@@ -8,7 +8,6 @@ import secrets
 import shutil
 import signal
 import subprocess
-import sys
 import tarfile
 import tempfile
 import threading
@@ -21,8 +20,7 @@ import ingame
 import recording
 import store as S
 
-WIN = sys.platform == "win32"
-STEAMCMD_URL = ("https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip" if WIN else
+STEAMCMD_URL = ("https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip" if S.WIN else
                 "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz")
 
 APP_ID = "2223650"
@@ -72,11 +70,7 @@ def _write(c):
 
 
 def _sample():
-    try:
-        with open(os.path.join(game_dir(), "DedicatedServerConfig_Sample.json"), encoding="utf-8-sig") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
+    return recording.read_json(os.path.join(game_dir(), "DedicatedServerConfig_Sample.json"))
 
 
 def ensure_config():
@@ -118,7 +112,7 @@ def save_config(changes):
 # ---- SteamCMD ----
 
 def steamcmd_path():
-    return os.path.join(server_dir(), "steamcmd", "steamcmd.exe" if WIN else "steamcmd.sh")
+    return os.path.join(server_dir(), "steamcmd", "steamcmd.exe" if S.WIN else "steamcmd.sh")
 
 
 def get_steamcmd(tls=None, data=None, step=lambda s: None):
@@ -133,10 +127,10 @@ def get_steamcmd(tls=None, data=None, step=lambda s: None):
     os.makedirs(server_dir(), exist_ok=True)
     tmp = tempfile.mkdtemp(dir=server_dir())
     try:
-        if WIN:
+        if S.WIN:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 for i in z.infolist():
-                    to = ingame._inside(tmp, i.filename, "the SteamCMD download")
+                    to = ingame.inside(tmp, i.filename, "the SteamCMD download")
                     if not i.is_dir():
                         os.makedirs(os.path.dirname(to), exist_ok=True)
                         with z.open(i) as a, open(to, "wb") as b:
@@ -144,7 +138,7 @@ def get_steamcmd(tls=None, data=None, step=lambda s: None):
         else:
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as z:
                 for i in z.getmembers():
-                    to = ingame._inside(tmp, i.name, "the SteamCMD download")
+                    to = ingame.inside(tmp, i.name, "the SteamCMD download")
                     if i.isfile():
                         os.makedirs(os.path.dirname(to), exist_ok=True)
                         with z.extractfile(i) as a, open(to, "wb") as b:
@@ -191,13 +185,6 @@ def installing():
     return installer is not None and installer.poll() is None
 
 
-def terminal_cmd(cmd):
-    """SteamCMD's command for a terminal that stays open at the end, so a failed login can be read."""
-    if WIN:   # a string: cmd /k strips only the first and last quote, so /s keeps the paths' quotes intact
-        return 'cmd /s /k "' + subprocess.list2cmdline(cmd) + '"'
-    return ["sh", "-c", '"$@"; echo; read -p "Press Enter to close this window. " _', "sh"] + cmd
-
-
 def pid_path():
     return os.path.join(server_dir(), "server.pid")
 
@@ -213,7 +200,7 @@ def proton_path():
 
 def launch_cmd():
     args = [exe_path(), "Jeju_World?listen?", "-server", "-log", "-useperfthreads", f"-DediConfig={config_path()}"]
-    if WIN:
+    if S.WIN:
         return args
     p = proton_path()
     if not p:
@@ -224,7 +211,7 @@ def launch_cmd():
 def _is_server(pid):
     """True when that process is alive and is the server (by its command line / image name), not another program
     that got the same pid later."""
-    if WIN:
+    if S.WIN:
         try:
             out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True,
                                  text=True, creationflags=0x08000000, timeout=5).stdout
@@ -260,7 +247,7 @@ def running():
             os.remove(pid_path())
         except OSError:
             pass
-    if not WIN:
+    if not S.WIN:
         found = _by_path()
         return found[0] if found else None
     return None
@@ -268,7 +255,6 @@ def running():
 
 def start(cmd=None):
     """Starts the server detached, so it keeps running when MotorHub closes. cmd: only for tests."""
-    global _proc
     with _start_lock:
         return _start(cmd)
 
@@ -283,7 +269,7 @@ def _start(cmd):
         raise RuntimeError("The server is already running. Close it first if you want to restart it.")
     cmd = cmd or launch_cmd()
     env = dict(os.environ)
-    if not WIN:
+    if not S.WIN:
         pfx = os.path.join(server_dir(), "pfx")
         os.makedirs(pfx, exist_ok=True)
         env["STEAM_COMPAT_DATA_PATH"] = pfx
@@ -291,7 +277,7 @@ def _start(cmd):
         env["WINEDLLOVERRIDES"] = "dwmapi=n,b"   # Proton loads UE4SS's dwmapi.dll (Game mods' loader) only with this
     io_ = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
                cwd=os.path.dirname(cmd[0]) if os.path.isabs(cmd[0]) else None)
-    if WIN:
+    if S.WIN:
         io_["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         io_["start_new_session"] = True   # own process group: Close ends Proton/Wine and the server together
@@ -316,7 +302,7 @@ def close():
     pid = running()
     if not pid:
         return False
-    if WIN:
+    if S.WIN:
         _taskkill(pid)
         for _ in range(300):   # the server gets 30 s to save and exit
             if not _is_server(pid):
@@ -425,13 +411,10 @@ def _pack(pak_path, load_path, tls=None, zip_bytes=None, sha256=ingame.UE4SS_SHA
         if not os.path.isfile(p):
             raise RuntimeError("Build the mods first (Mods > Game mods), with In the game installed.")
     step("Downloading UE4SS")
-    data = zip_bytes if zip_bytes is not None else ingame._download(tls)
-    import hashlib
-    if hashlib.sha256(data).hexdigest() != sha256:
-        raise RuntimeError("The UE4SS download doesn't match the expected file. Nothing was changed: try Install again.")
+    data = ingame.fetch_ue4ss(tls, zip_bytes, sha256)
     out, mods_txt = [], ""
     with zipfile.ZipFile(io.BytesIO(data)) as z:
-        for i, rel in ingame._members(z, game_dir()):
+        for i, rel in ingame.zip_members(z, game_dir()):
             rel = rel.replace(os.sep, "/")
             if rel == "ue4ss/Mods/mods.txt":
                 mods_txt = z.read(i).decode("utf-8", "replace")
@@ -488,25 +471,12 @@ def export_pack(out, pak_path, load_path, tls=None, zip_bytes=None, sha256=ingam
 
 # ---- Server (POST /api/app do=server) ----
 
-job = {"busy": False, "step": "", "error": "", "done": ""}   # the SteamCMD download, run in the background
+job = S.Job("server", lock=_start_lock, done="")   # a download, mod install or pack, run in the background; one at a time with start()
 
 
-def _bg(fn, *args, **kw):
-    """Runs a SteamCMD download, a mod install or a pack in the background; status() shows its step and result."""
-    with _start_lock:
-        if job["busy"]:
-            return {"ok": False, "message": "Already working on it: wait until it is done."}
-        job.update(busy=True, step="Starting", error="", done="")
-
-    def run():
-        try:
-            msg = fn(*args, step=lambda s: job.update(step=s), **kw)
-            job.update(busy=False, step="", done=msg if isinstance(msg, str) and not os.path.isabs(msg) else "Done.")
-        except Exception as e:
-            S.log(f"server: {fn.__name__} failed: {e!r}")
-            job.update(busy=False, step="", error=str(e))
-    threading.Thread(target=run, daemon=True, name="server").start()
-    return {"ok": True}
+def _steamcmd(tls=None, step=lambda s: None):
+    get_steamcmd(tls=tls, step=step)
+    return "Done."
 
 
 def _built(settings):
@@ -524,16 +494,16 @@ def action(body, settings, save, tls=None):
     cmd = body.get("cmd") or "status"
     try:
         if cmd == "status":
-            return {"ok": True, **status(), "job": dict(job), "installing": installing(), "user": settings.get("server_user", "")}
+            return {"ok": True, **status(), "job": job.state(), "installing": installing(), "user": settings.get("server_user", "")}
         if cmd == "steamcmd":
             if installing():   # this job deletes the steamcmd folder SteamCMD runs from
                 raise RuntimeError("SteamCMD is still installing: wait until its window says it's done.")
-            return _bg(get_steamcmd, tls=tls() if callable(tls) else tls)
+            return job.try_start(_steamcmd, tls=tls() if callable(tls) else tls)
         if cmd == "mods":
-            return _bg(install_mods, *_built(settings), tls=tls() if callable(tls) else tls)
+            return job.try_start(install_mods, *_built(settings), tls=tls() if callable(tls) else tls)
         if cmd == "pack":
             out = os.path.join(server_dir(), "MotorHub-server-mods-" + time.strftime("%Y-%m-%d") + ".zip")
-            return _bg(export_pack, out, *_built(settings), tls=tls() if callable(tls) else tls)
+            return job.try_start(export_pack, out, *_built(settings), tls=tls() if callable(tls) else tls)
         if cmd == "install":
             if installing():
                 return {"ok": False, "message": "SteamCMD is still installing in its window: wait until it says it's done."}

@@ -1,8 +1,10 @@
 # HUD over the game
 
-![The Mods page: a card per mod across the top, the picked one's settings below](../screenshots/mods.png)
+![The Mods page: a menu with each mod and its state, the picked one's settings beside it](../screenshots/mods.png)
 
-**Mods**, in the column at the bottom left above Settings, opens the Mods page. It shows each mod as a card across the top: a picture, what it does in a few words, and its state (open, installed, how many mods are on, running). Under **Over the screen**, **Open** shows a see-through HUD strip (speed, gear, rev bar, tires, fuel, assist lamps, lap times, boost) that stays on top of the game. The first time it sits along the bottom of your main screen. Everything for it is set on that page; the HUD itself has no buttons.
+**Mods**, in the column at the bottom left above Settings, opens the Mods page. The menu beside it lists each mod with its state and a lamp: green when it's on, amber when it needs you, red when something is wrong, grey when off; **«** at its bottom folds it to icons. Each mod's page has the same shape: a line with its state and main buttons, its settings on the left, and its status and help on the right.
+
+Under **Over the screen**, **Open** shows a see-through HUD strip (speed, gear, rev bar, tires, fuel, assist lamps, lap times, boost) that stays on top of the game. The first time it sits along the bottom of your main screen. Everything for it is set on that page; the HUD itself has no buttons.
 
 1. Run the game **windowed or borderless**. Nothing can be drawn over exclusive fullscreen.
 2. Move and resize the HUD, then press **Lock** on the Mods page or **Ctrl+Shift+O**. On Linux use its title bar and edges. On Windows it has no frame, so it stays see-through: drag it to move it, and drag the small grip in its bottom-right corner to resize it. Locked, it has no frame and your clicks go through to the game.

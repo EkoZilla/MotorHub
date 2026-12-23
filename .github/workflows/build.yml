@@ -1,41 +1,59 @@
 # Builds the standalone app for Linux and Windows (PyInstaller builds only for the OS it runs on).
-# Run it from the Actions tab (artifacts only), or push a tag like v1.0: then a draft release with SHA256SUMS.txt and signed provenance.
+# Run it from the Actions tab or with a pull request (artifacts only), or push a tag like v1.0: then a draft release with
+# SHA256SUMS.txt and signed provenance.
+# Actions are named by commit, which nobody can move to other code as they can a tag; the comment says the version.
 name: build
 on:
   workflow_dispatch:
+  pull_request:
   push:
     tags: ["v*"]
+permissions:
+  contents: read             # only the release job may write
 jobs:
   build:
     strategy:
       matrix:
-        os: [ubuntu-22.04, windows-latest]   # older Ubuntu = older glibc = runs on more Linux systems
+        os: [ubuntu-22.04, windows-latest]   # older Ubuntu = older glibc = runs on more Linux systems (GitHub ends 22.04 on 2027-04-17)
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7.1.0
         with:
           python-version: "3.12"
-      - run: pip install -r app/requirements.txt pyinstaller
+      - run: pip install --require-hashes -r app/requirements-build.txt
       - run: python app/tests/test_connector.py
         env:
           MT_DASH: "0"
       - run: python app/build.py   # version from the pushed tag (v0.2.0 -> 0.2.0), else "dev"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
           name: motorhub-${{ runner.os }}
           path: dist/*
+  # Known holes in the packages the builds are made with. It doesn't stop the release job: whether one matters here is read there.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - run: pipx run pip-audit==2.10.1 --disable-pip --require-hashes -r app/requirements-build.txt
   # A pushed tag: one checksum list for both apps, signed build provenance, and a draft release to write notes for.
   release:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write        # create the release
       id-token: write        # sign the provenance
       attestations: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
         with:
           path: dl
       - name: Release names and one checksum list
@@ -44,7 +62,7 @@ jobs:
           cp dl/motorhub-Linux/motorhub out/motorhub-linux
           cp dl/motorhub-Windows/motorhub.exe out/motorhub-windows.exe
           cd out && sha256sum motorhub-linux motorhub-windows.exe > SHA256SUMS.txt && cat SHA256SUMS.txt
-      - uses: actions/attest@v4
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6   # v4.2.2
         if: ${{ !github.event.repository.private }}   # no attestations for private repos on this plan
         with:
           subject-checksums: out/SHA256SUMS.txt

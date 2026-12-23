@@ -116,7 +116,10 @@ function render(snap) {
     `<b>${Math.round(100 * (1 - (t.tire_dmg || 0)))}</b></i>`).join('');
   if ($('tires')._h !== tires) $('tires').innerHTML = $('tires')._h = tires;
 }
-function onLive(j) { if (j.status.packets_ok !== poll.k || !j.snap) { poll.k = j.status.packets_ok; render(j.snap); } }   // no new packet: nothing to redraw
+function onLive(j) {   // no new packet: nothing to redraw; packets stopped: waiting, drawn again by the next one
+  if (!j.status.receiving) { if (poll.k !== null) { poll.k = null; render(null); } return; }
+  if (j.status.packets_ok !== poll.k || !j.snap) { poll.k = j.status.packets_ok; render(j.snap); }
+}
 async function poll() {   // only if the push stream can't open
   try { onLive(await (await fetch('/api/live')).json()); }
   catch (e) { poll.k = null; render(null); }

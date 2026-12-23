@@ -21,6 +21,9 @@ MotorHub/
 everything. If it can't be written next to the app (for example under Program Files), MotorHub uses
 `~/.local/share/MotorHub` (Linux) or `%APPDATA%\MotorHub` (Windows) instead.
 
+If `settings.json`, `layouts.json` or `chats.json` is ever damaged, MotorHub starts with fresh ones and keeps the damaged
+file next to it as `<name>.bad`.
+
 ### Logs
 Every start of MotorHub writes a new file to `MotorHub/logs` (named by date and time; the newest 20 are
 kept). It records what MotorHub did, every error, crashes (also of the window itself) and errors inside
@@ -45,6 +48,6 @@ Every release has a `SHA256SUMS.txt` next to the apps: the checksum of each file
 
 GitHub also keeps a signed record of where each app was built (which workflow, from which commit). With the [GitHub CLI](https://cli.github.com) installed: `gh attestation verify motorhub-windows.exe --repo EkoZilla/MotorHub` (or `motorhub-linux`).
 
-The Windows app isn't code-signed yet, so Windows may show "Windows protected your PC" the first time: **More info** > **Run anyway**. The checks above are how to know the file is the one GitHub built.
+The Windows app isn't code-signed, so Windows may show "Windows protected your PC" the first time: **More info** > **Run anyway**. The checks above are how to know the file is the one GitHub built.
 
 [All guide pages](../GUIDE.md)

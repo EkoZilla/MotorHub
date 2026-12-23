@@ -1,7 +1,7 @@
 # Motor Town tuning guide
 
 Used by the `advise` MCP tool. These are general vehicle-dynamics rules mapped to Motor Town part
-types. They are starting points: confirm every change with an A/B run (same route, same driving). Edit this file freely; `advise` reads it every call.
+types. They are starting points: confirm every change with an A/B run (same route, same driving). Edit this file freely when running from source; `advise` reads it every call (the built app carries its own copy).
 
 ## Reading the telemetry (every goal)
 

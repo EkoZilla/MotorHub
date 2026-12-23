@@ -7,6 +7,7 @@ Binds to 127.0.0.1 only. Nothing leaves your machine.
 import json
 import os
 import re
+import secrets
 import select
 import socket
 import sys
@@ -23,23 +24,25 @@ ALLOWED_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
 _save_lock = threading.Lock()     # saves can arrive in parallel: one at a time
 EXPORTS = "dashboards"           # exported dashboards, files to share, in the same folder
 LAYOUTS = "layouts.json"          # the user's dashboard pages and panel positions, next to the program (recording.data_dir())
+PAGES = {"/": ("dashboard.html", "text/html"), "/overlay": ("overlay.html", "text/html"),   # bundled files the pages load
+         "/icon.svg": ("icon.svg", "image/svg+xml"), "/tires.js": ("tires.js", "text/javascript")}
+# What the pages may load and run: only their own files, and only the scripts written in them (each gets the nonce), so
+# text from a shared file can't run as code. No other website can show them in a frame. unsafe-eval: pywebview's own calls.
+CSP = ("default-src 'self'; script-src 'self' 'nonce-{}' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; "
+       "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
 
 
 def load_layouts():
-    try:
-        with open(os.path.join(recording.data_dir(), LAYOUTS), encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}                 # first run: the page uses its built-in defaults
+    """{} at first: the page uses its built-in defaults. OSError when the file can't be read just now: the page then saves nothing."""
+    with _save_lock:   # Windows can't swap the file in while it is open here
+        return recording.read_kept(os.path.join(recording.data_dir(), LAYOUTS))
 
 
 def save_layouts(doc):
     if not isinstance(doc, dict) or not isinstance(doc.get("pages"), list):
         raise ValueError("layouts must be an object with a pages list")
-    d = recording.data_dir()
-    os.makedirs(d, exist_ok=True)
     with _save_lock:
-        recording.write_json(os.path.join(d, LAYOUTS), doc, indent=1)
+        recording.write_json(os.path.join(recording.data_dir(), LAYOUTS), doc, indent=1)
 
 
 def tilde(path):
@@ -66,7 +69,7 @@ def receiver_info(store):
         return None
     st = store.status()
     return {"bind": r.bind, "only": r.only, "port": r.port, "lan_ip": None if r.bind.startswith("127.") else lan_ip(),
-            "os": "windows" if os.name == "nt" else sys.platform,
+            "os": "windows" if S.WIN else sys.platform,
             "rx": {"ok": st["packets_ok"], "bad": st["packets_rejected"], "error": st["last_error"],
                    "age": st["seconds_since_last_packet"], "from": r.last_from, "ignored": r.ignored, "ignored_from": r.ignored_from}}
 
@@ -76,12 +79,9 @@ def export_dashboard(doc):
     if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
         raise ValueError("a dashboard needs an items list")
     name = str(doc.get("name") or "Dashboard").strip()[:40]
-    d = os.path.join(recording.data_dir(), EXPORTS)
-    os.makedirs(d, exist_ok=True)
-    path = os.path.join(d, (re.sub(r"[^\w\- ]+", "", name).strip() or "Dashboard") + ".json")
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump({"motorhub": "dashboard", "version": 1, "name": name, "icon": str(doc.get("icon") or "grid")[:20],
-                   "items": doc["items"]}, f, indent=1)
+    path = os.path.join(recording.data_dir(), EXPORTS, (re.sub(r"[^\w\- ]+", "", name).strip() or "Dashboard") + ".json")
+    recording.write_json(path, {"motorhub": "dashboard", "version": 1, "name": name, "icon": str(doc.get("icon") or "grid")[:20],
+                                "items": doc["items"]}, indent=1)
     return path
 
 
@@ -133,8 +133,16 @@ def make_handler(store):
     feed = Feed(store)
 
     class H(BaseHTTPRequestHandler):
+        nonce = ""
+
         def log_message(self, *a):
             pass
+
+        def end_headers(self):   # on every answer
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "SAMEORIGIN")   # the HUD's page shows a dashboard in a frame
+            self.send_header("Content-Security-Policy", CSP.format(self.nonce))
+            super().end_headers()
 
         def _send(self, code, body, ctype="application/json"):
             if not isinstance(body, bytes):
@@ -170,7 +178,8 @@ def make_handler(store):
                 while True:
                     seen = store.rx_count + store.bad_count
                     now = time.monotonic()
-                    wait = None                  # something new waits for its turn: sleep only that long
+                    wait = None                  # a new live event waits for its turn: sleep only that long
+                    idle = 0.25                  # else wait for a packet; a new full event's turn or this ends the wait
                     k, ev = feed.live()
                     if k != live_k:
                         if now >= next_live:
@@ -183,7 +192,7 @@ def make_handler(store):
                             if now >= next_full:
                                 out.write(ev); full_k, next_full, last_write = k, now + 0.2, now
                             else:
-                                wait = min(wait or 1, next_full - now)
+                                idle = min(idle, next_full - now)
                     if now - last_write > Feed.KEEPALIVE_S:
                         out.write(b": keep-alive\n\n"); last_write = now
                     out.flush()
@@ -191,7 +200,7 @@ def make_handler(store):
                         time.sleep(wait)
                     else:                        # a new packet, or a quarter second (receiving / recording time)
                         with store.news:
-                            store.news.wait_for(lambda: store.rx_count + store.bad_count != seen, 0.25)
+                            store.news.wait_for(lambda: store.rx_count + store.bad_count != seen, idle)
                     if _gone(sock):
                         break
             except (OSError, ValueError):        # the page went (closed, reloaded): this thread ends with it
@@ -221,18 +230,14 @@ def make_handler(store):
             u = urlparse(self.path)
             q = parse_qs(u.query)
             try:
-                if u.path == "/":
-                    with open(S.resource("dashboard.html"), "rb") as f:
-                        return self._send(200, f.read(), "text/html")
-                if u.path == "/overlay":
-                    with open(S.resource("overlay.html"), "rb") as f:
-                        return self._send(200, f.read(), "text/html")
-                if u.path == "/icon.svg":   # the app icon, also the tab's
-                    with open(S.resource("icon.svg"), "rb") as f:
-                        return self._send(200, f.read(), "image/svg+xml")
-                if u.path == "/tires.js":   # tire colours, shared by both pages
-                    with open(S.resource("tires.js"), "rb") as f:
-                        return self._send(200, f.read(), "text/javascript")
+                if u.path in PAGES:
+                    name, ctype = PAGES[u.path]
+                    with open(S.resource(name), "rb") as f:
+                        body = f.read()
+                    if ctype == "text/html":
+                        self.nonce = secrets.token_urlsafe(16)
+                        body = body.replace(b"<script>", b'<script nonce="%s">' % self.nonce.encode())
+                    return self._send(200, body, ctype)
                 if u.path == "/api/stream":
                     return self._stream(self._int(q, "hz"), q.get("full", ["1"])[0] != "0")
                 if u.path == "/api/live":
@@ -249,7 +254,7 @@ def make_handler(store):
                                               lap=self._int(q, "lap"))
                     if not data:
                         return self._send(200, {"error": "no samples yet"})
-                    return self._send(200, S.analyze(data, info))
+                    return self._send(200, S.analyze_cached(data, info))
                 if u.path == "/api/layouts":
                     return self._send(200, load_layouts())
                 if u.path == "/api/app":     # running as the app (window), so its App menu works
@@ -259,7 +264,7 @@ def make_handler(store):
                                             "settings": app and app.settings_info(), "receiver": receiver_info(store),
                                             "test": app and app.test_data(),   # Send test data: the setup steps don't count it
                                             "welcome": app and app.welcome_due(),   # browser only: the page remembers it
-                                            "overlay": app and app.hud_state()})
+                                            "overlay": app and app.window.hud_state()})
                 if u.path == "/api/runs":
                     return self._send(200, self._src(q).run_list())
                 if u.path == "/api/laps":
@@ -277,7 +282,7 @@ def make_handler(store):
                     db, rb = self._src(q, "sb").select(run=b)
                     if not da or not db:
                         return self._send(200, {"error": "a run has no stored samples"})
-                    A, B = S.analyze(da, ra), S.analyze(db, rb)
+                    A, B = S.analyze_cached(da, ra), S.analyze_cached(db, rb)
                     if "error" in A or "error" in B:
                         return self._send(200, {"error": "not enough samples in one run"})
                     return self._send(200, {"changed": S.diff(A, B)})
@@ -318,16 +323,23 @@ def make_handler(store):
                 label = str(body.get("label", "")).strip()[:80] or "unnamed"
                 notes = str(body.get("notes", "")).strip()[:300]
                 return self._send(200, {"run": store.mark_run(label, notes)})
-            except Exception as e:
+            except (ValueError, OSError, RuntimeError) as e:   # a plain "no": bad input, a file or folder, no telemetry yet
                 return self._send(400, {"error": str(e)})
+            except Exception as e:       # a bug: in the log too
+                S.log(f"dashboard error: POST {path}:", traceback.format_exc().rstrip())
+                return self._send(400, {"error": str(e) or repr(e)})
 
     return H
+
+
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = not S.WIN   # Windows: it would let a second program take the port while this one serves on it
 
 
 def start(store, port=None):
     port = port or int(os.environ.get("MT_DASH_PORT", "8765"))
     try:
-        srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(store))
+        srv = Server(("127.0.0.1", port), make_handler(store))
     except OSError as e:
         S.log(f"dashboard NOT started on port {port}: {e}")
         return None

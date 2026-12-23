@@ -3,11 +3,15 @@
 Asking Claude about your driving, its tools and the tuning loop.
 
 ## Claude
-Without Claude, MotorHub needs no account and nothing leaves your PC (apart from the update check below).
+Without Claude, MotorHub needs no account and nothing leaves your PC (apart from the [update check](files.md#updates) and downloads you start yourself).
 
-**Open Claude** in the sidebar's **App** menu opens a terminal running Claude Code with MotorHub
-connected. MotorHub passes every packet on to Claude's own connector, so the dashboard keeps working.
-Ask Claude "status", "analyze my last 60 seconds", or for tuning advice for race, street, offroad,
+**Claude** in the **App** menu at the bottom left has two ways in:
+- **Chat**: ask Claude inside MotorHub. It uses only MotorHub's tools, so it can't run commands or change files.
+  Past chats are listed under **Recent**.
+- **In a terminal**: opens the full Claude Code in its own terminal window, with MotorHub connected. There it can
+  also ask you to run commands or change files.
+
+MotorHub passes every packet on to Claude's own connector, so the dashboard keeps working. Ask Claude "status", "analyze my last 60 seconds", or for tuning advice for race, street, offroad,
 trucking or towing. It can also compare two runs after you change the setup. Claude only reads
 telemetry; it can't change anything in the game. Runs Claude marks and recordings it starts are kept
 on Claude's side and don't show in the app's dashboard.
@@ -24,8 +28,6 @@ window first: both use UDP port 33330):
 ```json
 { "mcpServers": { "motorhub": { "command": "C:/path/to/motorhub.exe", "args": ["--mcp"] } } }
 ```
-Up to v0.3.1 the program was called `motortown` (`motortown.exe`): after updating, change that path in your Claude
-config to the new file.
 Then drive and ask: "status", then "analyze my last 60 seconds".
 
 ### Claude's tools
@@ -33,7 +35,7 @@ status, live_snapshot, all_telemetry (every decoded field + enum/flag names), an
 mark_run(label, notes), list_runs(recording), compare_runs(a, b, recording_a, recording_b), laps,
 record(on), list_recordings.
 advise(goal): goal = race | street | offroad | trucking | towing. Gives Claude the current run's analysis
-and the matching rules from `app/src/TUNING_GUIDE.md` (editable). Drive a few minutes first.
+and the matching rules from `app/src/TUNING_GUIDE.md` (edit it when running from source; the built app carries its own copy). Drive a few minutes first.
 
 ## Tuning loop
 Telemetry contains no setup values and the protocol is output-only. So: `mark_run` with what you

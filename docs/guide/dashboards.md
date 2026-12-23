@@ -3,13 +3,13 @@
 Your own dashboards, sharing them, the window size and the look.
 
 ## Your dashboards
-The sidebar on the left lists your dashboards; the blue arrows at its bottom fold it down to icons.
+The column of round icons on the left lists your dashboards; hold the mouse over one to see its name.
 Built in are **Cockpit** (driving), **Tunes** (runs and setup A/B) and **Stats** (laps, power curve, G-force, motion, analysis).
 - **Edit layout**: drag a panel by its title to move it, drag its bottom-right corner to resize it,
   **×** removes it. Press **Done** (or Esc) when finished.
 - **Add panel**: every panel that isn't on the dashboard yet, grouped by colour: cyan for driving,
   blue for the car, magenta for the session and analysis.
-- **New dashboard** makes an empty one; **Rename**, **Reset** and **Delete dashboard** are in edit mode.
+- **New dashboard** makes an empty one; **Rename**, **Reset** and **Delete dashboard** are in edit mode. Removing a panel, **Reset**, **Delete dashboard** and **Clear** on the Track map happen at once, with **Undo** in the message at the bottom left for a few seconds.
 - **Keyboard**: Up and Down move between the menu buttons; Esc closes a page (Settings, Claude, Mods, Server) and goes back to the dashboard. MotorHub reopens on the dashboard or page you had open.
 
 ### Share dashboards
@@ -30,10 +30,10 @@ While the window is minimized the dashboards draw nothing and MotorHub does almo
 
 ## Look
 
-The dashboard is clean and light, in the style of the overlay HUD. The side menu is a column of round icons: hold the mouse over one to see its name. At the top are your dashboards, **+** for a new one and the arrow to import one; Mods and the App buttons (Settings, Claude, Send test data, Quit) are in their own column at the bottom. When MotorHub starts, its logo shows for a moment, and the panels rise in each time you open a page. If your system is set to reduce motion, none of that moves.
+The side menu has your dashboards at the top, with **+** for a new one and the arrow to import one; Mods, Settings, Claude, Send test data and Quit are at the bottom. If your system is set to reduce motion, nothing on the page is animated.
 
 In the **Gauges** panel, the choice at its top right shows the rpm as **lights** (the shift lights) or as a **bar** like the overlay's.
 
-Both choices are saved with your dashboards in `layouts.json`, so they come back next time.
+The choice is saved with your dashboards.
 
 [All guide pages](../GUIDE.md)

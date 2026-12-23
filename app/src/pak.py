@@ -1,6 +1,7 @@
 """Unreal pak files (version 10/11, UE 4.26 to 5): read a pak's index and write a new pak from the stored bytes of
 files in other paks. A file's stored bytes (its entry header and its data, compressed or not) are copied unchanged:
 nothing is ever decompressed, so Oodle needs no library. Only the index is rewritten."""
+import functools
 import hashlib
 import struct
 
@@ -61,6 +62,26 @@ def _enc_len(b, i):
     return j - i, opos, ow
 
 
+def _part(f, at, n):
+    """n bytes at `at`; ValueError when a damaged pak names a place outside the file."""
+    f.seek(0, 2)
+    if at + n > f.tell():
+        raise ValueError("it is damaged or cut off")
+    f.seek(at)
+    return f.read(n)
+
+
+def _damaged(fn):
+    """A damaged pak's odd numbers and texts end as a ValueError, whatever they trip over."""
+    @functools.wraps(fn)
+    def run(path):
+        try:
+            return fn(path)
+        except (struct.error, IndexError, OverflowError, UnicodeDecodeError) as e:
+            raise ValueError(f"it is damaged ({e})") from None
+    return run
+
+
 def _foot(path):
     with open(path, "rb") as f:
         f.seek(0, 2)
@@ -88,8 +109,7 @@ def _fdi(f, idx):
         raise ValueError("it has no full file list")
     fo, fs = struct.unpack_from("<QQ", idx, i + 4)
     i += 4 + 8 + 8 + 20
-    f.seek(fo)
-    b = f.read(fs)
+    b = _part(f, fo, fs)
     out, (dirs,), j = [], struct.unpack_from("<i", b, 0), 4
     for _ in range(dirs):
         d, j = _fstr_read(b, j)
@@ -103,16 +123,17 @@ def _fdi(f, idx):
     return mount, i, out
 
 
+@_damaged
 def pak_files(path):
     """Every file in a pak, as paths like MotorTown/Content/X/Y.uasset. ValueError when the file list can't be read."""
     _, off, n = _foot(path)
     with open(path, "rb") as f:
-        f.seek(off)
-        mount, _, files = _fdi(f, f.read(n))
+        mount, _, files = _fdi(f, _part(f, off, n))
     m = _mount(mount)
     return [(m + d.lstrip("/") + name).lstrip("/") for d, name, _ in files]
 
 
+@_damaged
 def read(path):
     """A pak's files with what write() needs to copy them: full path, encoded entry, compression method, and where
     its stored bytes are. ValueError when the pak can't be copied this way."""
@@ -121,8 +142,7 @@ def read(path):
     while methods and not methods[-1]:
         methods.pop()
     with open(path, "rb") as f:
-        f.seek(ioff)
-        idx = f.read(isz)
+        idx = _part(f, ioff, isz)
         if hashlib.sha1(idx).digest() != tail[41:61]:
             raise ValueError("its index is damaged (checksum differs)")
         mount, i, listed = _fdi(f, idx)
@@ -146,6 +166,8 @@ def read(path):
                       "src": path, "start": off})
     # stored bytes: from a file's start to the next file's (or the index)
     starts = sorted({f["start"] for f in files}) + [ioff]
+    if len(starts) > 1 and starts[-2] > ioff:
+        raise ValueError("it is damaged (a file starts past the end of the data)")
     nxt = dict(zip(starts, starts[1:]))
     for f in files:
         f["size"] = nxt[f["start"]] - f["start"]

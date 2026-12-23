@@ -15,7 +15,6 @@ import os
 import re
 import shutil
 import struct
-import threading
 import time
 
 import ingame
@@ -30,7 +29,6 @@ FILES = (".pak", ".utoc", ".ucas", ".sig", EXT)   # a mod's files
 TABLE_HINTS = (bytes(b ^ 90 for b in bytes.fromhex("0c3f323339363f29")).decode(), bytes(b ^ 90 for b in bytes.fromhex("0c3f323339363f0a3b282e29")).decode(), bytes(b ^ 90 for b in bytes.fromhex("0a3b282e29")).decode(), bytes(b ^ 90 for b in bytes.fromhex("132e3f3729")).decode(), bytes(b ^ 90 for b in bytes.fromhex("193b283d3529")).decode())   # until the loader has written known.txt
 OPS = ("table", "copy", "set", "replace", "dealer")         # text mod lines the loader reads; name, author, game, about, url: for here
 INFO = ("name", "author", "game", "about", "url")
-COMPANIONS = (".uexp", ".ubulk", ".uptnl")         # go with their .uasset
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")           # in a mod's id it would break load.txt's lines
 
 
@@ -96,7 +94,7 @@ def result(w):
             out["when"] = k[1]
         elif k[0] == "took" and len(k) > 1:
             out["ms"] = int(k[1]) if k[1].isdigit() else None
-        elif k[0] == "mod" and len(k) == 5:
+        elif k[0] == "mod" and len(k) == 5 and all(n.isdigit() for n in k[2:]):   # else caught half written: next time
             out["mods"].setdefault(k[1], {"notes": []}).update(added=int(k[2]), copied=int(k[3]), changed=int(k[4]))
         elif k[0] == "note" and len(k) >= 3:
             out["mods"].setdefault(k[1], {"notes": []})["notes"].append("\t".join(k[2:]))
@@ -108,12 +106,36 @@ def _pak_files(path, mtime, size):   # the page asks every second: a pak is read
     return pak.pak_files(path)
 
 
+@functools.lru_cache(maxsize=256)
+def _classify(path, mtime, size, games, parts, hints, guess):
+    """A pak's copies of game tables and its own tables, as tuples: (copies, tables). Cached like _pak_files: worked out
+    again only when the pak, or what the loader knows of the game's tables (games, parts: sorted item tuples), changes."""
+    games, parts = dict(games), dict(parts)
+    paths = set(games.values())
+    prefixes = tuple(h.lower() + "_" for h in hints)
+    hint_re = re.compile("(%s)\\d+" % "|".join(TABLE_HINTS))
+    copies, tables = [], []
+    for p in filter(None, map(asset_path, _pak_files(path, mtime, size))):
+        name = p.rsplit("/", 1)[1]
+        if p in paths:
+            copies.append(("from", next(g for g, q in games.items() if q == p), p))
+        elif p in parts:
+            copies.append(("whole", p, p))
+        elif guess and name in TABLE_HINTS:                       # Items: a copy of the game's list
+            copies.append(("from", name, p))
+        elif guess and hint_re.fullmatch(name):                   # VehicleParts0: a game part table
+            copies.append(("whole", p, p))
+        elif name.startswith("DT_") or name.lower().startswith(prefixes):   # Items_MyMod, not Horns-Diesel
+            tables.append(p)
+    return tuple(copies), tuple(tables)
+
+
 # ---- the mods ----
 
 def _text(path):
     """A text mod: its info lines (name, author, game, about) and the lines for the loader."""
     info, ops = {}, []
-    with open(path, encoding="utf-8", errors="replace") as f:
+    with open(path, encoding="utf-8-sig", errors="replace") as f:   # -sig: Notepad's BOM isn't part of the first line
         for line in f:
             k = line.strip().split(None, 1)
             if len(k) == 2 and k[0] in INFO:
@@ -151,6 +173,7 @@ def scan(w, settings):
     hints = [*games, *(p.rsplit("/", 1)[1] for p in parts)] or list(TABLE_HINTS)
     guess = not games and not parts   # the loader hasn't run yet: the game's tables are known by name only
     off, prefer = set(settings.get("mods_off") or ()), set(settings.get("mods_prefer") or ())
+    now, builds = ingame.game_build(w), settings.get("mods_builds") or {}   # (note_builds)
     mods, root = {}, store_dir()
     for dirpath, _, names in os.walk(root):
         for n in names:
@@ -184,38 +207,58 @@ def scan(w, settings):
         if m["pak"]:
             try:
                 st = os.stat(m["pak"])
-                files = _pak_files(m["pak"], st.st_mtime_ns, st.st_size)
+                copies, tables = _classify(m["pak"], st.st_mtime_ns, st.st_size, tuple(sorted(games.items())),
+                                           tuple(sorted(parts.items())), tuple(hints), guess)
             except (OSError, ValueError, struct.error, UnicodeDecodeError) as e:
                 m["left"] = f"its file list can't be read ({e}), so it's left out. Get a fresh copy of the mod's .pak file."
                 m["warn"].append(m["left"])
-                m["pak"], files = None, []
-            for p in filter(None, map(asset_path, files)):
-                name = p.rsplit("/", 1)[1]
-                if p in games.values():
-                    m["copies"].append(("from", next(g for g, q in games.items() if q == p), p))
-                elif p in parts:
-                    m["copies"].append(("whole", p, p))
-                elif guess and name in TABLE_HINTS:                       # Items: a copy of the game's list
-                    m["copies"].append(("from", name, p))
-                elif guess and re.fullmatch("(%s)\\d+" % "|".join(TABLE_HINTS), name):   # VehicleParts0: a game part table
-                    m["copies"].append(("whole", p, p))
-                elif name.startswith("DT_") or any(name.lower().startswith(h.lower() + "_") for h in hints):   # Items_MyMod, not Horns-Diesel
-                    m["tables"].append(p)
+                m["pak"], copies, tables = None, (), ()
+            m["copies"] += copies
+            m["tables"] += tables
         m["name"] = m["info"].get("name") or m["id"]
+        m["built"] = builds.get(m["id"], ("", ""))[1] if m["pak"] else ""
+        m["held"] = bool(m["built"] and now and m["built"] != now)
     rank = {i: n for n, i in enumerate(settings.get("mods_order") or ())}
     return sorted(mods.values(), key=lambda m: (rank.get(m["id"], len(rank)), m["id"].lower()))
 
 
+@functools.lru_cache(maxsize=256)
+def _pak_bad(path, mtime, size):   # cached like _pak_files, a broken file list too: read once per file change
+    try:
+        _pak_files(path, mtime, size)
+        return False
+    except (ValueError, struct.error, UnicodeDecodeError):
+        return True
+
+
+def _pak_ok(path, mtime, size):
+    try:
+        return not _pak_bad(path, mtime, size)
+    except OSError:   # can't be opened just now (locked, permissions): tried again next time, as the page does
+        return False
+
+
 def count(settings):
-    """(switched on, all) mods in MotorHub/mods, for the Mods menu's card: file names only, nothing is read. The same
-    mods scan() lists; on counts as the Game mods page does: switched on and not left out by its file names (left())."""
-    off, exts, root = set(settings.get("mods_off") or ()), {}, store_dir()
+    """(switched on, all) mods in MotorHub/mods, for the Mods menu's card: the same mods scan() lists; on counts as the
+    Game mods page does: switched on, not left out by its file names (left()) and its .pak's file list readable (each
+    pak read once per file change)."""
+    off, exts, paks, root = set(settings.get("mods_off") or ()), {}, {}, store_dir()
     for dirpath, _, names in os.walk(root):
         for n in names:
             base, ext = os.path.splitext(n)
             if ext.lower() in FILES:
-                exts.setdefault(os.path.relpath(os.path.join(dirpath, base), root).replace(os.sep, "/"), set()).add(ext.lower())
-    return sum(1 for mid, e in exts.items() if mid not in off and not left(mid, e)), len(exts)
+                mid = os.path.relpath(os.path.join(dirpath, base), root).replace(os.sep, "/")
+                exts.setdefault(mid, set()).add(ext.lower())
+                if ext.lower() == ".pak":
+                    paks[mid] = os.path.join(dirpath, n)
+
+    def readable(mid):
+        try:
+            st = os.stat(paks[mid])
+        except OSError:
+            return False
+        return _pak_ok(paks[mid], st.st_mtime_ns, st.st_size)
+    return sum(1 for mid, e in exts.items() if mid not in off and not left(mid, e) and (mid not in paks or readable(mid))), len(exts)
 
 
 def left(mid, exts):
@@ -233,6 +276,44 @@ def _slug(mid):
 def moved(mid, path):
     """Where a mod's copy of a game table goes in MotorHub's pak: /Game/X/Y -> /Game/MotorHub/<mod>/X/Y."""
     return "/Game/MotorHub/" + _slug(mid) + path[len("/Game"):]
+
+
+HELD = ("The game was updated after this mod was put in, so its pak's tables aren't loaded: old ones can crash the game. Get "
+        "the mod's version for the new game and replace its file.")
+
+
+def note_builds(w, mods, settings, keep):
+    """Remembers the game build each pak was put in under (mods_builds: id -> [file stamp, build]; a replaced file counts
+    as new). Under another build the loader leaves its tables alone (scan's "held") until the file is replaced or the
+    player allows it. The saves are copied when an update holds mods back: without their rows, cars can lose parts."""
+    now, have = ingame.game_build(w), settings.get("mods_builds")
+    if not now:
+        return mods
+    first = now
+    if have is None:   # none kept yet: paks built in before the game's last update are from before it
+        at = built().get("at")
+        first = "?" if at and at < float(ingame.game_build(w, "LastUpdated") or 0) else now
+    out = {}
+    for m in mods:
+        old = (have or {}).get(m["id"])
+        if old:
+            out[m["id"]] = old   # (kept when its pak can't be read just now)
+        try:
+            st = os.stat(m["pak"]) if m["pak"] else None
+        except OSError:
+            continue
+        if st and not (old and old[0] == f"{st.st_size}:{st.st_mtime_ns}"):
+            out[m["id"]] = [f"{st.st_size}:{st.st_mtime_ns}", first]
+    if out != have or settings.get("mods_game") != now:
+        updated = settings.get("mods_game") != now
+        keep(mods_builds=out, mods_game=now)
+        mods = scan(w, settings)
+        if updated and any(m["held"] and m["on"] for m in mods):
+            try:
+                S.log(f"mods: the game was updated, paks from before it are held back; saves copied to {_backup_saves(w)}")
+            except OSError as e:
+                S.log(f"mods: the game was updated; the saves couldn't be copied: {e}")
+    return mods
 
 
 def plan(mods):
@@ -273,17 +354,17 @@ def load_text(mods, multiplayer=False, sha=""):
         copies = [c for c in m["copies"] if m["pak"]]
         tables = m["tables"] if m["pak"] else []
         if tables or copies or m["ops"]:
-            out += [f"mod {m['id']}"] + sorted(o for o in m["ops"] if o.startswith("replace ")) + \
+            out += [f"mod {m['id']}"] + ([f"built {m['built']}"] if m["built"] and (tables or copies) else []) + sorted(o for o in m["ops"] if o.startswith("replace ")) + \
                    (["prefer mod"] if m["prefer"] and copies else []) + \
                    [f"from {g} {moved(m['id'], p)}" for k, g, p in copies if k == "from"] + \
                    [f"whole {g} {moved(m['id'], p)}" for k, g, p in copies if k == "whole"] + \
                    [f"table {p}" for p in tables] + [o for o in m["ops"] if not o.startswith("replace ")]
-    fp = hashlib.sha256(("\n".join(out) + "\n" + sha).encode()).hexdigest()[:16]
+    same = [x for x in out if not x.startswith("built ")]   # the same mods = the same fingerprint, whenever put in
+    fp = hashlib.sha256(("\n".join(same) + "\n" + sha).encode()).hexdigest()[:16]
     return "\n".join([f"multiplayer {'on' if multiplayer else 'off'}", f"# fingerprint {fp}"] + out) + "\n"
 
 
 
-_sha = ingame._sha
 
 
 def signature(w, mods, settings):
@@ -292,7 +373,7 @@ def signature(w, mods, settings):
              for k in ("mods_order", "mods_off", "mods_prefer")]
     parts += [str(bool(settings.get("mods_multiplayer"))), str(os.path.isdir(loader_dir(w))), repr(known(w))]
     for m in mods:
-        parts.append(m["id"])
+        parts += [m["id"], m["built"]]
         for f in sorted(m["files"]):
             try:
                 st = os.stat(f)
@@ -303,11 +384,7 @@ def signature(w, mods, settings):
 
 
 def built():
-    try:
-        with open(os.path.join(store_dir(), "built.json"), encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
+    return recording.read_json(os.path.join(store_dir(), "built.json"))
 
 
 def build(w, settings, step=lambda s: None):
@@ -330,11 +407,11 @@ def build(w, settings, step=lambda s: None):
             if os.path.exists(tmp):
                 os.remove(tmp)
             raise
-        if _sha(tmp) == _sha(out):
+        if ingame.file_sha(tmp) == ingame.file_sha(out):
             os.remove(tmp)
         else:
             os.replace(tmp, out)
-        sha = _sha(out)
+        sha = ingame.file_sha(out)
     else:
         if os.path.exists(out):
             os.remove(out)
@@ -356,37 +433,39 @@ def build(w, settings, step=lambda s: None):
     return f"Built {PAK}: {len(files)} files." if files else "No pak mods are on: MotorHub's pak is removed."
 
 
-job = {"busy": False, "step": "", "error": "", "failed": "", "user": False}   # failed: the signature a build failed at;
-_job_lock = threading.Lock()                                                 # user: Build now started it (the page waits for it)
+job = S.Job("mods", thread="modbuild", failed="", user=False)   # failed: the signature a build failed at;
+                                                                # user: Build now started it (the page waits for it)
 
 
 def start_build(w, settings, user=False):
-    with _job_lock:
-        if job["busy"]:
+    with job.lock:
+        if not job.begin(user=user):
             job["user"] = job["user"] or user   # Build now during a build of its own: the page waits for that one
             return False
-        job.update(busy=True, step="Starting", error="", failed="", user=user)
-    sig = signature(w, scan(w, settings), settings)
+    try:
+        sig = signature(w, scan(w, settings), settings)   # here, not in the thread: scan moves old mod files in
+    except Exception as e:
+        job.set(busy=False, step="", error=str(e))
+        raise
 
-    def run():
+    def work(step):
         try:
-            build(w, dict(settings), step=lambda s: job.update(step=s))
-            job.update(busy=False, step="")
-        except Exception as e:
-            S.log(f"mods: build failed: {e!r}")
-            job.update(busy=False, step="", error=str(e), failed=sig)   # not started again until something changes
-    threading.Thread(target=run, daemon=True, name="modbuild").start()
+            build(w, dict(settings), step=step)
+        except Exception:
+            job.set(failed=sig)   # not started again until something changes
+            raise
+    job.run(work, "build")
     return True
 
 
 # ---- the game's MOD menu, and Find the mod ----
 
-APP_ID = "1369670"
+APP_ID = ingame.APP_ID
 
 
 def saved_dir(w):
     """The game's Saved folder (Config/Windows/CustomPak.ini, SaveGames): in the Proton prefix on Linux."""
-    if ingame.WIN:
+    if S.WIN:
         return os.path.join(os.environ.get("LOCALAPPDATA", ""), "MotorTown", "Saved")
     steamapps = os.path.dirname(os.path.dirname(game_root(w)))
     return os.path.join(steamapps, "compatdata", APP_ID, "pfx", "drive_c", "users", "steamuser", "AppData", "Local",
@@ -440,7 +519,7 @@ def _backup_saves(w):
         shutil.rmtree(to + ".tmp", ignore_errors=True)   # an interrupted copy isn't taken for that day's backup
         shutil.copytree(src, to + ".tmp")
         os.rename(to + ".tmp", to)
-    return to
+    return to if os.path.isdir(to) else None
 
 
 def bisect(w, settings, save, step):
@@ -457,9 +536,9 @@ def bisect(w, settings, save, step):
         ids = [m["id"] for m in mods if m["on"] and m["pak"]]
         if len(ids) < 2:
             return "Find the mod needs at least two pak mods switched on: switch some on here, then start again."
-        _backup_saves(w)
+        saved = _backup_saves(w)
         b = {"all": ids, "suspects": ids, "testing": [], "before": list(settings.get("mods_off") or [])}
-        return test(b, "Your saves are backed up in MotorHub/mods.")
+        return test(b, "Your saves are backed up in MotorHub/mods." if saved else "No saves were found to back up.")
     if not b:
         raise ValueError("Find the mod isn't running: start it first.")
     if step == "stop":
@@ -477,15 +556,6 @@ def bisect(w, settings, save, step):
 
 # ---- the shared mod list (a server and its players run the same mods) ----
 
-def game_build(w):
-    try:
-        with open(os.path.join(os.path.dirname(os.path.dirname(game_root(w))), f"appmanifest_{APP_ID}.acf"), encoding="utf-8") as f:
-            m = re.search(r'"buildid"\s+"(\d+)"', f.read())
-        return m.group(1) if m else ""
-    except OSError:
-        return ""
-
-
 def export_list(w, settings):
     """The switched-on mods in load order, with their files' sizes and checksums, for others to match."""
     out = []
@@ -493,8 +563,8 @@ def export_list(w, settings):
         if m["on"]:
             out.append({"id": m["id"], "name": m["name"], "url": m["info"].get("url", ""), "on": True, "prefer": m["prefer"],
                         "files": [{"name": os.path.relpath(f, store_dir()).replace(os.sep, "/"), "size": os.path.getsize(f),
-                                   "sha256": _sha(f)} for f in sorted(m["files"])]})
-    return {"motorhub_mods": 1, "version": S.VERSION, "game_build": game_build(w), "fingerprint": built().get("fingerprint", ""),
+                                   "sha256": ingame.file_sha(f)} for f in sorted(m["files"])]})
+    return {"motorhub_mods": 1, "version": S.VERSION, "game_build": ingame.game_build(w), "fingerprint": built().get("fingerprint", ""),
             "multiplayer": True, "mods": out}
 
 
@@ -519,7 +589,7 @@ def import_list(data, settings, save):
                 raise ValueError("The mod list names a file outside MotorHub's mods folder. Don't use that list: ask for a fresh export.")
             p = os.path.join(store_dir(), *f["name"].split("/"))
             why = "missing" if not os.path.isfile(p) else \
-                "different" if os.path.getsize(p) != f.get("size") or _sha(p) != f.get("sha256") else ""
+                "different" if os.path.getsize(p) != f.get("size") or ingame.file_sha(p) != f.get("sha256") else ""
             if why:
                 missing.append({"id": mid, "name": str(m.get("name") or mid)[:200], "file": f["name"], "why": why,
                                 "url": str(m.get("url") or "")[:500]})
@@ -539,11 +609,11 @@ def import_list(data, settings, save):
 def view(m, res):
     r = res["mods"].get(m["id"], {})
     kind = " + ".join(k for k, v in (("pak", m["pak"] or m.get("io")), ("text", m["text"])) if v)
-    return {"id": m["id"], "name": m["name"], "on": m["on"], "prefer": m["prefer"], "kind": kind,
+    return {"id": m["id"], "name": m["name"], "on": m["on"], "held": m["held"], "prefer": m["prefer"], "kind": kind,
             "author": m["info"].get("author", ""), "game": m["info"].get("game", ""), "about": m["info"].get("about", ""),
             "url": m["info"].get("url", ""), "tables": len(m["tables"]), "copies": len(m["copies"]),
-            "lines": len(m["ops"]), "warn": m["warn"], "left": bool(m.get("left")), "added": r.get("added"), "copied": r.get("copied"),
-            "changed": r.get("changed"), "notes": r.get("notes", [])}
+            "lines": len(m["ops"]), "warn": m["warn"] + ([HELD] if m["held"] and m["on"] else []), "left": bool(m.get("left")), "added": r.get("added"), "copied": r.get("copied"),
+            "changed": r.get("changed"), "notes": r.get("notes", []), "files": sorted(os.path.basename(f) for f in m["files"])}
 
 
 def others(w):
@@ -555,7 +625,7 @@ def others(w):
 
 
 def action(body, settings, save, w=None):
-    """POST /api/app do=mods: cmd status, on, off, up, down, prefer, multiplayer, build, move."""
+    """POST /api/app do=mods: cmd status, on, off, up, down, prefer, anyway, multiplayer, build, move."""
     cmd = body.get("cmd") or "status"
     w = w or ingame.find_game(settings.get("ingame_dir"))
     if not w:
@@ -568,10 +638,10 @@ def action(body, settings, save, w=None):
     running = ingame.game_running()
     if not running:
         _move_old(w, settings, keep)
-    mods = scan(w, settings)
+    mods = note_builds(w, scan(w, settings), settings, keep)
     ids = [m["id"] for m in mods]
     mid = str(body.get("id") or "")
-    if cmd in ("on", "off", "up", "down", "prefer") and mid not in ids:
+    if cmd in ("on", "off", "up", "down", "prefer", "anyway") and mid not in ids:
         raise ValueError(f"no mod {mid!r}")
     msg = ""
     if cmd in ("on", "off"):
@@ -580,6 +650,11 @@ def action(body, settings, save, w=None):
     elif cmd == "prefer":
         pre = [i for i in settings.get("mods_prefer") or [] if i != mid] + ([mid] if body.get("on") else [])
         keep(mods_prefer=pre)
+    elif cmd == "anyway":   # a held mod: taken to work with this game build
+        b = dict(settings.get("mods_builds") or {})
+        if mid in b:
+            b[mid] = [b[mid][0], ingame.game_build(w) or b[mid][1]]
+            keep(mods_builds=b)
     elif cmd == "multiplayer":
         keep(mods_multiplayer=bool(body.get("on")))
     elif cmd in ("up", "down"):

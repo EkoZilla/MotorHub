@@ -1,19 +1,28 @@
 """Self-consistency tests. They prove the decoder matches *my reading* of the doc and that the
 pipeline works end to end. They do NOT prove the game's real packets decode correctly."""
+import atexit
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
 os.environ["MT_PORT"] = "33377"
+tempfile.tempdir = tempfile.mkdtemp(prefix="motorhub-test-")   # everything the tests write; gone when they end
+atexit.register(shutil.rmtree, tempfile.tempdir, ignore_errors=True)
 APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # app/: build.py; app/src: the program
 sys.path[:0] = [os.path.join(APP, "src"), APP]
 
 import protocol
+import recording
 import store as S
+
+REAL_DATA_DIR = recording.data_dir   # test_layouts checks its logic; every other test writes into a temp MotorHub folder,
+_DATA = os.path.join(tempfile.mkdtemp(), "MotorHub")   # never the user's, whichever test runs first or alone
+recording.data_dir = lambda: _DATA
 
 
 def test_roundtrip():
@@ -33,6 +42,7 @@ def test_roundtrip():
             raise SystemExit("should have rejected")
         except protocol.DecodeError:
             pass
+    print("roundtrip ok")
 
 
 def feed(st, seconds, rear_slip=1.0, t_off=0.0, lap_period=20.0):
@@ -89,6 +99,13 @@ def test_pause_and_silence():
     assert len(st.snapshot()["wheels"]) == p["wheel_count"], "a vehicle switch while paused broke the snapshot"
     time.sleep(2.1)
     assert st.status()["receiving"] is False
+    st = S.Store(history_s=60)                     # two packets that swap places on the way: no new run; a restart: one
+    pk = [protocol.make_packet(1 + i / 60, i) for i in range(30)]
+    pk[20], pk[21] = pk[21], pk[20]
+    for x in pk + [protocol.make_packet(0.1, 99)]:
+        st.ingest(x)
+    assert [r["label"] for r in st.runs] == ["auto: first sample", "auto: clock went backwards"], st.runs
+    print("pause/silence ok")
 
 
 def test_udp_and_mcp():
@@ -124,6 +141,38 @@ def test_udp_and_mcp():
     assert "## Reading" in adv["guide"] and "## race" in adv["guide"] and "## street" not in adv["guide"], adv["guide"][:200]
     assert claude.rx_count == s["packets_ok"], (claude.rx_count, s["packets_ok"])
     print("udp+mcp ok:", s["packets_ok"], "packets;", snap["gear"], "gear")
+
+
+def test_spawn_layout():                           # the first packets of a car still spawning: every wheel at 0,0
+    import ingame
+    p = protocol.decode(protocol.make_packet(1.0, 1))
+    real = [(w["local_forward_m"], w["local_right_m"]) for w in p["wheels"]]
+    st = S.Store()
+    for w in p["wheels"]:
+        w["local_forward_m"] = w["local_right_m"] = 0.0
+    st.ingest(protocol.encode_v12(p))
+    assert not st.runs and not st.samples, "a car without wheel positions must not start a run"
+    p = protocol.decode(protocol.make_packet(1.1, 2))   # the game's slot order: right wheel first
+    order = [1, 0, 3, 2]
+    p["wheels"] = [p["wheels"][i] for i in order]
+    for w in p["wheels"]:                          # front right worn: tells the sides apart in the in-game feed
+        w["tire_damage"] = 0.3 if w["local_forward_m"] > 0 < w["local_right_m"] else 0.0
+    st.ingest(protocol.encode_v12(p))
+    assert sorted(st.snapshot()["wheels"]) == ["FL", "FR", "RL", "RR"], st.snapshot()["wheels"].keys()
+    w = st.snapshot()["wheels"]
+    assert w["FL"]["right"] < 0 < w["FR"]["right"] and w["RL"]["fwd"] < 0 < w["FL"]["fwd"], w
+    assert all(pos == real[i] for pos, i in zip(st.runs[0]["wheel_pos"], order)), st.runs[0]["wheel_pos"]
+    st.last_rx = time.monotonic()
+    tires = [l for l in ingame.live_text(st, ["tires"]).splitlines() if l[:2] in ("t1", "t2")]
+    assert tires[0].endswith(",100") and tires[1].endswith(",70"), tires
+    p = protocol.decode(protocol.make_packet(1.2, 3, layout="semi"))   # a truck, slots reversed: the same four corners
+    p["wheels"].reverse()
+    for w in p["wheels"]:
+        w["tire_damage"] = 0.3 if w["local_right_m"] > 0 and w["local_forward_m"] == max(x["local_forward_m"] for x in p["wheels"]) else 0.0
+    st.ingest(protocol.encode_v12(p))
+    tires = [l for l in ingame.live_text(st, ["tires"]).splitlines() if l[:1] == "t" and l[1:2].isdigit()]
+    assert len(tires) == 4 and tires[0].endswith(",100") and tires[1].endswith(",70"), tires
+    print("spawn layout ok")
 
 
 def test_truck_layout():
@@ -225,6 +274,44 @@ def test_recording_write_error():                  # disk full mid-recording: it
         assert json.load(f)["ended"]
 
 
+def test_recording_untrusted():                    # a recording from someone else: damaged, or made to do harm
+    import tempfile
+    import recording
+    st = S.Store(history_s=60, record_dir=tempfile.mkdtemp())
+    feed(st, 1)
+    st.start_recording()
+    feed(st, 4, t_off=2)
+    good = st.stop_recording()["name"]
+    with open(os.path.join(st.record_dir, good, "session.json"), encoding="utf-8") as f:
+        doc = json.load(f)
+
+    def made(name, d):
+        shutil.copytree(os.path.join(st.record_dir, good), os.path.join(st.record_dir, name))
+        with open(os.path.join(st.record_dir, name, "session.json"), "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        return os.path.join(st.record_dir, name)
+    for i, bad in enumerate(([], {"runs": [{"id": 1}]}, {"runs": 5}, {**doc, "runs": [{**doc["runs"][0], "samples": "many"}]},
+                             {**doc, "runs": [{**doc["runs"][0], "id": "1<img src=x onerror=alert(1)>"}]},
+                             {**doc, "runs": [{**doc["runs"][0], "samples": 10 ** 400}]},   # too big for a float
+                             {**doc, "runs": [{**doc["runs"][0], "wheels": [{"label": "FL", "forward_m": float("nan"), "right_m": 0}]}]})):
+        made(f"bad{i}", bad)
+    with open(os.path.join(made("deep", doc), "session.json"), "w", encoding="utf-8") as f:
+        f.write('{"runs": ' + "[" * 200000 + "]" * 200000 + "}")
+    assert [r["name"] for r in recording.list_all(st.record_dir)] == [good]   # each left out; the good one still lists
+    evil = made("evil", {**doc, "laps": [{"run": "<b>", "lap": 1, "time_s": 9.0, "kind": "x"}, *doc["laps"], 7,
+                                      *({"run": 1, "lap": 1, "time_s": t, "kind": "x"} for t in (float("nan"), float("inf"), 10 ** 400))]})
+    assert recording.load(evil).laps == doc["laps"] == recording.list_all(st.record_dir)[1]["laps"], recording.load(evil).laps
+    outside = os.path.join(tempfile.mkdtemp(), "run01.csv")     # a file named outside the recording's folder is never opened
+    shutil.copy(os.path.join(st.record_dir, good, "run01.csv"), outside)
+    for i, name in enumerate((outside, "../" + good + "/run01.csv", 3, None)):
+        d = made(f"path{i}", {**doc, "runs": [{**doc["runs"][0], "file": name}]})
+        try:
+            assert not recording.load(d).samples, name
+        except ValueError:
+            pass
+    print("recording untrusted ok")
+
+
 def test_write_text_parallel():                    # two threads write the same file (Install and a switch): neither fails
     import tempfile
     import recording
@@ -257,6 +344,96 @@ def test_receiver_reopens():                       # its socket closed and not r
             break
         time.sleep(0.1)
     assert st.bad_count and st.receiver.is_alive()
+
+
+def test_receiver_survives():                      # a packet the store trips over: logged, and the next one still comes in
+    import socket
+    st = S.Store()
+    st.receiver = S.Receiver(st, port=33372)
+    ingest, said, log = st.ingest, [], S.log
+
+    def trip(data):
+        if data == b"trip":
+            raise KeyError("a bug")
+        ingest(data)
+    st.ingest, S.log = trip, lambda *a: said.append(" ".join(map(str, a)))
+    try:
+        st.receiver.start()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            for d in (b"trip", b"trip", protocol.make_packet(1.0, 1)):
+                s.sendto(d, ("127.0.0.1", 33372))
+        end = time.time() + 3
+        while not st.rx_count and time.time() < end:
+            time.sleep(0.02)
+    finally:
+        S.log = log
+    assert st.rx_count == 1 and st.receiver.is_alive()
+    assert len([x for x in said if "KeyError" in x]) == 1, said   # said once, not 60 times a second
+
+
+def test_vehicle_changed_paused():                 # a semi right after a car, while paused: no kept sample yet, so no run of its own
+    st = S.Store()
+    st.ingest(protocol.make_packet(1.0, 1))
+    st.latest = p = protocol.decode(protocol.make_packet(2.0, 2, layout="semi"))
+    st.paused = True
+    names = [w["label"] for w in st.full()["wheels"]]
+    assert names == list(st.snapshot()["wheels"]) and len(set(names)) == len(p["wheels"]) > 4, names
+
+
+def test_page_headers():                           # no other website can show the dashboard in a frame and get clicks on its buttons
+    import http.client
+    import socket
+    import dashboard
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    srv, nonces = dashboard.start(S.Store(history_s=60), port), []
+    try:
+        for path in ("/", "/overlay", "/tires.js", "/api/live", "/api/stream", "/nothing-here"):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("GET", path, headers={"Host": "localhost"})
+            r = c.getresponse()
+            h = r.headers
+            assert h["X-Content-Type-Options"] == "nosniff" and h["X-Frame-Options"] == "SAMEORIGIN", (path, h.items())   # the HUD page shows / in a frame
+            csp = dict(x.strip().split(" ", 1) for x in h["Content-Security-Policy"].split(";"))
+            assert csp["frame-ancestors"] == "'self'" and csp["default-src"] == "'self'" and csp["connect-src"] == "'self'", csp
+            if path in ("/", "/overlay"):          # only the page's own scripts run: text from a shared file never does
+                body = r.read().decode()
+                nonce = csp["script-src"].split("'nonce-")[1].split("'")[0]
+                assert "'unsafe-inline'" not in csp["script-src"] and len(nonce) > 20 and nonce not in nonces, csp
+                assert f'<script nonce="{nonce}">' in body and "<script>" not in body
+                nonces.append(nonce)
+            c.close()
+    finally:
+        srv.shutdown()
+    print("page headers ok")
+
+
+def test_button_error_logged():                    # a button that fails because of a bug leaves a trace; a plain "no" doesn't
+    import http.client
+    import socket
+    import dashboard
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    st, said, log = S.Store(history_s=60), [], S.log
+    st.start_recording = lambda: {}["bug"]
+    srv = dashboard.start(st, port)
+    S.log = lambda *a: said.append(" ".join(map(str, a)))
+    try:
+        def post(path, body):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("POST", path, body=json.dumps(body), headers={"Content-Type": "application/json", "Host": "localhost"})
+            code = c.getresponse().status
+            c.close()
+            return code
+        assert post("/api/layouts", {"pages": 1}) == 400 and not said, said
+        assert post("/api/record", {"on": True}) == 400
+        assert len(said) == 1 and "KeyError" in said[0] and "/api/record" in said[0], said
+    finally:
+        S.log = log
+        srv.shutdown()
+    print("button error logged ok")
 
 
 def test_post_guard():                           # other websites can't POST: only the exact JSON type, from this PC's names
@@ -395,6 +572,29 @@ def test_ingame():                                 # Overlay > In the game, agai
         with open(os.path.join(w, ingame.EXE), "rb") as f:
             assert f.read() == b"game exe"
         assert not os.path.exists(ingame.record_path())
+        manifest = os.path.join(lib, "steamapps", f"appmanifest_{ingame.APP_ID}.acf")   # Restore checks the game's build
+        with open(manifest, "w") as f:
+            f.write('"AppState"\n{\n\t"buildid"\t\t"100"\n}\n')
+        ingame.install(w, ["rpm"], zip_bytes=good, sha256=sha(good))
+        new = ingame.backups()[-1]["name"]
+        with open(manifest, "w") as f:
+            f.write('"AppState"\n{\n\t"buildid"\t\t"101"\n}\n')   # Steam updated the game since
+        for bad in ("older version", "damaged", "missing"):
+            try:
+                ingame.restore(w, new)
+                raise AssertionError(f"restore with a backup {bad} accepted")
+            except RuntimeError as e:
+                assert bad in str(e) and ingame.mod_present(w), e   # nothing removed
+            exe = os.path.join(ingame.backup_root(), new, "Win64", ingame.EXE)
+            if bad == "older version":   # the next try: the same build, but a backup file with other bytes (same size)
+                with open(manifest, "w") as f:
+                    f.write('"AppState"\n{\n\t"buildid"\t\t"100"\n}\n')
+                with open(exe, "wb") as f:
+                    f.write(b"gone exe")
+            elif bad == "damaged":       # then: a file gone from the backup
+                os.remove(exe)
+        ingame.remove(w)
+        os.remove(manifest)
         ingame.install(w, ["rpm"], zip_bytes=good, sha256=sha(good))
         built = os.path.join(lib, ingame.GAME, "MotorTown", "Content", "Paks", "MotorHub_P.pak")
         os.makedirs(os.path.dirname(built))
@@ -468,7 +668,7 @@ def test_ingame():                                 # Overlay > In the game, agai
         feed(st, 2)
         st.last_rx = time.monotonic()
         v = dict(l.split("=", 1) for l in ingame.live_text(st, ["speed", "tires"]).splitlines())
-        assert abs(float(v["t"]) - time.time()) < 3 and (ingame.WIN or ingame.live_path(w) == "/dev/shm/motorhub/live.txt"), v   # Linux: RAM
+        assert abs(float(v["t"]) - time.time()) < 3 and (S.WIN or ingame.live_path(w) == "/dev/shm/motorhub/live.txt"), v   # Linux: RAM
         assert v["on"] == "1" and v["show"] == "speed,tires" and v["gear"] in "RN123456789" and 0 <= float(v["rev"]) <= 1 and 0 <= float(v["fuel"]) <= 1, v
         assert {"t1", "litres", "boost", "hot", "cur", "best"} <= v.keys() and v["t1"].count(",") == 3, v
         assert all(len(v[f"t{i}"].split(",")) == 4 for i in (1, 2, 3, 4)), v
@@ -507,10 +707,34 @@ def test_ingame():                                 # Overlay > In the game, agai
     print("in game ok")
 
 
+def test_live_folder():                            # Linux: live.txt's folder in /dev/shm is this user's own, or it isn't used
+    import ingame
+    if S.WIN:
+        return print("live folder skipped (Windows)")
+    real, d = ingame.SHM, tempfile.mkdtemp()
+    try:
+        ingame.SHM = os.path.join(d, "motorhub")
+        assert ingame.live_path("w") == os.path.join(d, "motorhub", "live.txt") and os.stat(ingame.SHM).st_mode & 0o777 == 0o700
+        os.chmod(ingame.SHM, 0o777)                # made by hand, open to all: closed again
+        ingame.live_path("w")
+        assert os.stat(ingame.SHM).st_mode & 0o777 == 0o700
+        os.symlink(ingame.SHM, os.path.join(d, "link"))
+        for other in (os.path.join(d, "link"), "/usr"):   # a link (someone else's folder at the end of it), or another account's folder
+            ingame.SHM = other
+            try:
+                ingame.live_path("w")
+                raise AssertionError(f"wrote into {other}")
+            except OSError:
+                pass
+    finally:
+        ingame.SHM = real
+    print("live folder ok")
+
+
 def test_update_check():
     import app
     import ssl
-    if not app.WIN:   # the Linux build's OpenSSL finds no certificates of its own: the system's are loaded instead
+    if not S.WIN:   # the Linux build's OpenSSL finds no certificates of its own: the system's are loaded instead
         real, none = ssl.get_default_verify_paths, ssl.get_default_verify_paths()._replace(cafile=None, capath=None)
         ssl.get_default_verify_paths = lambda: none
         try:
@@ -538,9 +762,9 @@ def test_layouts():
     blocked = os.path.join(d, "a-file")
     open(blocked, "w").close()
     recording.app_dir = lambda: blocked            # can't make a folder there -> per-user MotorHub folder
-    assert recording.data_dir.__wrapped__() == recording.user_dir(), recording.data_dir.__wrapped__()
+    assert REAL_DATA_DIR.__wrapped__() == recording.user_dir(), REAL_DATA_DIR.__wrapped__()
     recording.app_dir = lambda: d
-    assert recording.data_dir.__wrapped__() == os.path.join(d, "MotorHub")
+    assert REAL_DATA_DIR.__wrapped__() == os.path.join(d, "MotorHub")
     recording.app_dir = real_app_dir
     d = os.path.join(d, "MotorHub")
     recording.data_dir = lambda: d                 # never the real app folder
@@ -619,6 +843,39 @@ def test_stream():                                 # /api/stream: an event after
     print("stream ok")
 
 
+def test_stream_rate():                            # driving (60 packets a second): the page gets its 20 a second, not half of it
+    import socket
+    import dashboard
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    st = S.Store(history_s=60)
+    srv, on = dashboard.start(st, port), True
+
+    def drive():
+        n = 0
+        while on:
+            st.ingest(protocol.make_packet(n / 60, n))
+            n += 1
+            time.sleep(1 / 60)
+    t = threading.Thread(target=drive, daemon=True)
+    t.start()
+    try:
+        c = socket.create_connection(("127.0.0.1", port), timeout=5)
+        c.sendall(b"GET /api/stream?hz=20 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        buf, end = b"", time.monotonic() + 2
+        while time.monotonic() < end:
+            buf += c.recv(65536)
+        c.close()
+    finally:
+        on = False
+        t.join()
+        srv.shutdown()
+    live, full = buf.count(b"event: live") / 2, buf.count(b"event: full") / 2
+    assert 15 <= live <= 21 and 3.5 <= full <= 6, (live, full)
+    print("stream rate ok")
+
+
 def test_dashboard_pages():                         # the built-in dashboards and the page's work while hidden
     import re
     with open(os.path.join(APP, "src", "dashboard.html"), encoding="utf-8") as f:
@@ -640,6 +897,12 @@ def test_dashboard_pages():                         # the built-in dashboards an
     old = dict(re.findall(r"(\w+): \['(.*?)'\]", page[page.index("const OLD_DEFAULTS"):page.index("const layoutSig")].replace("' +\n    '", ""), re.S))
     assert old and all(sig(items[k]) not in v for k, v in old.items()), old   # an old default opens as today's, never the other way round
     assert "backdrop-filter" not in page   # nothing blurred behind: the panels under it change 10 times a second
+    assert '<div id="toast" role="status"' in page and "appmsg" not in page   # one place for messages: the toast
+    assert not re.search(r"\$\{[rl]\.(id|run|lap)\}", page), "a recording's run or lap number goes into the page unescaped"
+    assert not re.search(r"<[^>]*\son\w+=", page)      # inline handlers: the page's security policy blocks them
+    bars = set(re.findall(r'class="savebar" id="(\w+)"', page))
+    forms = set(re.findall(r"^  (\w+): \{fields:", page[page.index("const FORMS"):page.index("const fvals")], re.M))
+    assert bars and bars == forms, (bars, forms)   # every save bar has its form's fields and save, and only those
     for f in ("pollLive", "pollFull", "pollAnalysis", "pollRuns"):
         body = page[page.index(f"async function {f}()"):][:900]
         assert "awake()" in body, f   # a minimized window polls nothing (Full only slowly, for the map) and draws nothing
@@ -775,7 +1038,7 @@ def test_settings_saves():                         # after test_layouts: setting
     assert not errs and s["bind"] == "0.0.0.0" and s["only"] == "203.0.113.7" and s["overlay"]["w"] == 1338, (errs[:3], s)
     assert not [f for f in os.listdir(recording.data_dir()) if f.endswith(".tmp")]
     n = []
-    run = app.timer(lambda: 1 / 0, n.append)       # an error in a GLib timer: logged once, the timer keeps going
+    run = app.window.timer(lambda: 1 / 0, n.append)       # an error in a GLib timer: logged once, the timer keeps going
     assert run(None) == 1 and run(None) == 1 and len(n) == 1 and "ZeroDivisionError" in n[0]
     app.save_settings(bind="127.0.0.1", only=None, overlay=None)
     print("settings saves ok")
@@ -784,7 +1047,7 @@ def test_settings_saves():                         # after test_layouts: setting
 def test_settings_bad():                           # after test_layouts: a settings.json that can't be read is copied, not lost
     import app
     import recording
-    p = os.path.join(recording.data_dir(), app.SETTINGS)
+    p = os.path.join(recording.data_dir(), recording.SETTINGS)
     keep = open(p, encoding="utf-8").read()
     try:
         with open(p, "w", encoding="utf-8") as f:
@@ -799,6 +1062,59 @@ def test_settings_bad():                           # after test_layouts: a setti
         with open(p, "w", encoding="utf-8") as f:
             f.write(keep)
     print("settings bad ok")
+
+
+def test_files_unreadable():                       # layouts, chats and settings that can't be read are never written over blindly
+    import dashboard
+    import recording
+    d, real = tempfile.mkdtemp(), recording.data_dir
+    recording.data_dir = lambda: d
+    try:
+        doc = {"version": 1, "pages": [{"id": "mine", "name": "Mine", "items": []}]}
+        for name, read in ((dashboard.LAYOUTS, dashboard.load_layouts), ("chats.json", __import__("claude").load_chats)):
+            p = os.path.join(d, name)
+            with open(p, "w", encoding="utf-8") as f:
+                f.write('{"pages": [{"id": "mine", ')         # cut off (a disk error, a hand edit)
+            assert not read() and open(p + ".bad", encoding="utf-8").read() == '{"pages": [{"id": "mine", ', name
+        dashboard.save_layouts(doc)
+        assert dashboard.load_layouts() == doc
+        p = os.path.join(d, dashboard.LAYOUTS)
+        os.remove(p)
+        os.mkdir(p)                                          # there, but can't be read now (stands for no permission, a locked file)
+        try:
+            dashboard.load_layouts()
+            raise AssertionError("unreadable layouts taken for none: the page would save its defaults over them")
+        except OSError:
+            pass
+        p = os.path.join(d, recording.SETTINGS)
+        os.mkdir(p)
+        assert recording.load_settings() == {}               # the app still starts
+        try:
+            recording.save_settings(bind="0.0.0.0")
+            raise AssertionError("saved over settings that couldn't be read")
+        except OSError:
+            pass
+    finally:
+        recording.data_dir = real
+    print("files unreadable ok")
+
+
+def test_log_in_signal():                          # SIGTERM while the main thread writes a log line: no deadlock with itself
+    done = []
+
+    def both():
+        with S._log_lock:                          # where the signal's own log() lands: the same thread, mid-write
+            S.log("test: a line inside a line")
+            done.append(1)
+    keep, S._log_file = S._log_file, open(os.path.join(tempfile.mkdtemp(), "x.log"), "a", encoding="utf-8")
+    try:
+        t = threading.Thread(target=both, daemon=True)
+        t.start()
+        t.join(3)
+    finally:
+        S._log_file.close()
+        S._log_file = keep
+    assert done, "log() waits for itself"
 
 
 def test_welcome():                                # after test_layouts: settings.json in its temp folder
@@ -884,10 +1200,10 @@ def test_welcome_upgrade():                        # after test_layouts: setting
         app.save_settings(data_seen=None, welcome_skip=None, version=None)
         s = app.load_settings(); s.pop("data_seen"); s.pop("version"); s.pop("welcome_skip")
         import recording
-        recording.write_json(os.path.join(recording.data_dir(), app.SETTINGS), {**s, "version": "0.5.0"}, indent=1)
+        recording.write_json(os.path.join(recording.data_dir(), recording.SETTINGS), {**s, "version": "0.5.0"}, indent=1)
         app.note_version()                        # settings.json from a version before the setup steps: MotorHub ran here
         assert not app.welcome_due() and app.load_settings()["data_seen"] is True, app.load_settings()
-        recording.write_json(os.path.join(recording.data_dir(), app.SETTINGS), s, indent=1)
+        recording.write_json(os.path.join(recording.data_dir(), recording.SETTINGS), s, indent=1)
         S.VERSION = "0.6.0"
         app.note_version()                        # first start ever: the steps open, and still at the next start
         assert app.welcome_due() and app.load_settings()["version"] == "0.6.0" and app.load_settings()["data_seen"] is False
@@ -915,22 +1231,70 @@ def test_gtk_signals():                            # Linux: SIGTERM ends gtk_mai
         raise OSError("disk full")
     gtk, why = Gtk(), S._close["why"]
     try:
-        keep = app.gtk_signals(gtk, Gobj(), before)
+        keep = app.window.gtk_signals(gtk, Gobj(), before)
         assert keep[0](None) == 0 and gtk.quit == 1, gtk.quit   # removed after it ran, and gtk_main ends
     finally:
         S._close["why"] = why
     print("gtk signals ok")
 
 
-def test_claude_cmd():                             # Windows: an & in %TEMP% (the account name) stays inside the quotes
+def test_quit_saves_fail():                        # Quit quits even when the recording or the window's place can't be saved
     import app
-    win, setup = app.WIN, app.claude_setup
-    app.WIN, app.claude_setup = True, lambda: ("claude", r"C:\Users\Tom & Jo\AppData\Local\Temp\motorhub-mcp.json")
+    store, cleanup, timer, places, why = app.store, app.cleanup, app.threading.Timer, app.window.save_places, S._close["why"]
+    ran = []
+
+    class Later:
+        def __init__(self, s, fn):
+            pass
+
+        def start(self):
+            ran.append("exit")
+
+    def fail(*a):
+        raise OSError(28, "No space left on device")
+    app.store = type("St", (), {"stop_recording": fail})()
+    app.window.save_places, app.cleanup, app.threading.Timer = fail, lambda: ran.append("cleanup"), Later
     try:
-        assert app.claude_cmd() == r'cmd /s /c "claude --mcp-config "C:\Users\Tom & Jo\AppData\Local\Temp\motorhub-mcp.json""'
+        assert app.action("quit")["ok"] and ran == ["cleanup", "exit"], ran
     finally:
-        app.WIN, app.claude_setup = win, setup
-    print("claude cmd ok")
+        app.store, app.cleanup, app.threading.Timer, app.window.save_places, S._close["why"] = store, cleanup, timer, places, why
+    print("quit saves fail ok")
+
+
+def test_terminal_cmd():                           # Claude and SteamCMD in a terminal window
+    win = S.WIN
+    try:
+        S.WIN = True                               # Windows: an & in a path (the account name) stays inside the quotes
+        assert S.terminal_cmd(["claude", "--mcp-config", r"C:\Users\Tom & Jo\AppData\Local\Temp\motorhub-mcp.json"]) == \
+            r'cmd /s /c "claude --mcp-config "C:\Users\Tom & Jo\AppData\Local\Temp\motorhub-mcp.json""'
+        assert S.terminal_cmd(["claude", "--mcp-config", r"C:\Users\Tom&Jo\m.json"]) == r'cmd /s /c "claude --mcp-config "C:\Users\Tom&Jo\m.json""'
+        assert S.terminal_cmd(["C:\\my steam\\steamcmd.exe", "+quit"], keep=True) == 'cmd /s /k ""C:\\my steam\\steamcmd.exe" +quit"'
+        S.WIN = False                              # Linux: SteamCMD's window stays open at the end, so a failed login can be read
+        c = S.terminal_cmd(["steamcmd", "+quit"], keep=True, term=["xterm", "-e"])
+        assert c[:2] == ["xterm", "-e"] and c[-2:] == ["steamcmd", "+quit"] and any("read" in a for a in c), c
+        assert S.terminal_cmd(["claude"], term=["xterm", "-e"]) == ["xterm", "-e", "claude"]
+    finally:
+        S.WIN = win
+    print("terminal cmd ok")
+
+
+def test_overlay():                                # the overlay's commands that open no window (page, hide, size, toggle, lock, reset)
+    import re
+    import window
+    ids = re.findall(r'class="[^"]*\bit\b[^"]*" id="(\w+)"', open(os.path.join(APP, "src", "overlay.html"), encoding="utf-8").read())
+    assert [p[0] for p in window.hud_state()["pieces"]] == ids, ids   # the page's Pieces list names overlay.html's pieces
+    assert window.overlay("page", {"page": "cockpit"})["ok"] and window.hud_state()["page"] == "cockpit"
+    assert window.overlay("hide", {"hide": ["fuelg"]})["ok"] and window.hud_state()["hide"] == ["fuelg"]
+    for bad in ("fuelg", ["x" * 21], ["a"] * 21, [1]):   # not a list of short names: refused, nothing hidden
+        assert not window.overlay("hide", {"hide": bad})["ok"] and window.hud_state()["hide"] == [], bad
+    assert not window.overlay("size", {"w": "x", "h": 1})["ok"]
+    for cmd in ("toggle", "lock"):                 # the hotkey or Lock while it is closed
+        r = window.overlay(cmd)
+        assert not r["ok"] and "not open" in r["message"] and not window.hud_state()["locked"], r
+    n = window.hud_reset
+    assert window.overlay("reset")["ok"] and window.hud_reset == n + 1 and window.hud_state()["page"] == ""
+    assert window.overlay("close")["ok"] and not window.hud_state()["open"]
+    print("overlay ok")
 
 
 def test_launcher():                               # motorhub.pyw switches to ./venv once, never in a loop
@@ -960,11 +1324,13 @@ def test_chat():                                   # the Claude page: a message 
     import tempfile
     import types
     import app
+    import claude
     import recording
     d = tempfile.mkdtemp()
     fake = os.path.join(d, "claude")
     with open(fake, "w") as f:   # answers each stream-json message like claude -p: init, text, a tool, result
         f.write("#!" + sys.executable + "\nimport json, sys\n"
+                f"open({os.path.join(d, 'args.json')!r}, 'w').write(json.dumps(sys.argv[1:]))\n"
                 "say = lambda **e: print(json.dumps(e), flush=True)\n"
                 "say(type='system', subtype='init', session_id='s1', mcp_servers=[{'name': 'motorhub', 'status': 'connected'}])\n"
                 "for line in sys.stdin:\n"
@@ -973,9 +1339,9 @@ def test_chat():                                   # the Claude page: a message 
                 "    say(type='assistant', message={'content': [{'type': 'text', 'text': 'echo ' + q}]})\n"
                 "    say(type='result', subtype='success', is_error=False, session_id='s1')\n")
     os.chmod(fake, 0o755)
-    setup, store, data = app.claude_setup, app.store, recording.data_dir
+    setup, store, data = claude.claude_setup, app.store, recording.data_dir
     recording.data_dir = lambda: d                 # chats.json goes here, never into the real app folder
-    app.claude_setup = lambda: (fake, os.path.join(d, "mcp.json"))
+    claude.claude_setup = lambda: (fake, os.path.join(d, "mcp.json"))
     app.store = types.SimpleNamespace(receiver=types.SimpleNamespace(forward=None))
     try:
         assert app.action("chat", {"text": "hi"})["ok"]
@@ -986,22 +1352,26 @@ def test_chat():                                   # the Claude page: a message 
                 break
             time.sleep(0.05)
         assert [(i["role"], i["text"]) for i in r["items"]] == [("you", "hi"), ("tool", "live_snapshot"), ("claude", "echo hi")], r
-        assert app.chat_session == "s1" and app.store.receiver.forward == ("127.0.0.1", app.CLAUDE_UDP)
+        assert claude.chat_session == "s1" and app.store.receiver.forward == ("127.0.0.1", claude.CLAUDE_UDP)
+        with open(os.path.join(d, "args.json"), encoding="utf-8") as f:
+            args = json.load(f)
+        assert args[args.index("--tools") + 1] == "" and "--strict-mcp-config" in args and \
+            args[args.index("--allowedTools") + 1] == "mcp__motorhub", args   # none of Claude Code's own tools: no commands, no files
         assert app.action("chat_poll", {"since": 3})["items"] == []
         app.action("chat_new")
-        assert app.action("chat_poll", {"since": 3})["n"] == 0 and app.chat_session is None and not app.running(app.chat)
+        assert app.action("chat_poll", {"since": 3})["n"] == 0 and claude.chat_session is None and not S.running(claude.chat)
         assert app.action("chat_list")["chats"][0]["id"] == "s1" and app.action("chat_list")["chats"][0]["title"] == "hi"   # saved after the answer
-        assert app.action("chat_open", {"id": "s1"})["ok"] and app.chat_session == "s1" and len(app.chat_items) == 3   # reopened, goes on with --resume
+        assert app.action("chat_open", {"id": "s1"})["ok"] and claude.chat_session == "s1" and len(claude.chat_items) == 3   # reopened, goes on with --resume
         assert not app.action("chat_open", {"id": "gone"})["ok"]
         stopped = types.SimpleNamespace(returncode=-9, wait=lambda: -9, stdout=iter(   # a chat stopped while answering: its last
             ['{"type": "assistant", "message": {"content": [{"type": "text", "text": "late"}]}}\n']))   # lines go nowhere
-        n, app.chat_busy = len(app.chat_items), True
-        app.chat_read(stopped)
-        assert len(app.chat_items) == n and app.chat_busy, app.chat_items   # nor does it end the open chat's answer
-        app.chat_busy = False
+        n, claude.chat_busy = len(claude.chat_items), True
+        claude.chat_read(stopped)
+        assert len(claude.chat_items) == n and claude.chat_busy, claude.chat_items   # nor does it end the open chat's answer
+        claude.chat_busy = False
     finally:
         app.action("chat_new")                     # before data_dir goes back: it saves the open chat
-        app.claude_setup, app.store, recording.data_dir = setup, store, data
+        claude.claude_setup, app.store, recording.data_dir = setup, store, data
     print("chat ok")
 
 
@@ -1076,6 +1446,43 @@ def test_pak():
         raise AssertionError("encrypted entry read")
     except ValueError as x:
         assert "encrypted" in str(x), x
+    good = open(out, "rb").read()                  # damaged downloads: always a ValueError the Game mods page can say, never a
+    foot = len(good) - P.FOOT                      # MemoryError or OverflowError that takes the whole page down
+    damaged = os.path.join(t, "damaged.pak")
+    for name, at, v in (("index offset", 25, 1 << 62), ("index size", 33, 1 << 62), ("index offset", 25, (1 << 64) - 1), ("index size", 33, foot + 1)):
+        b = bytearray(good)
+        struct.pack_into("<Q", b, foot + at, v)
+        open(damaged, "wb").write(b)
+        for read in (P.pak_files, P.read):
+            try:
+                read(damaged)
+                raise AssertionError(f"damaged {name} read")
+            except ValueError:
+                pass
+    i = idx_at(good)
+    _, j = P._fstr_read(good[i:], 0)
+    fdi = i + j + 12 + 40 + 4                      # the full directory index's offset and size, in the index
+    for at, v in ((0, 1 << 62), (8, 1 << 62)):
+        b = bytearray(good)
+        struct.pack_into("<Q", b, fdi + at, v)
+        open(damaged, "wb").write(b)
+        try:
+            P.pak_files(damaged)
+            raise AssertionError("damaged file list read")
+        except ValueError:
+            pass
+    b = bytearray(good)                            # a file that starts past the index: refused, never a negative size
+    e, o = O["files"][0]["enc"], O["files"][0]
+    k = b.index(e, i)
+    struct.pack_into("<I" if o["ow"] == 4 else "<Q", b, k + o["opos"], len(good) + 5)
+    n = struct.unpack_from("<Q", b, foot + 33)[0]
+    b[foot + 41:foot + 61] = hashlib.sha1(b[i:i + n]).digest()
+    open(damaged, "wb").write(b)
+    try:
+        P.read(damaged)
+        raise AssertionError("a file outside the pak read")
+    except ValueError:
+        pass
     print("pak ok")
 
 
@@ -1197,7 +1604,8 @@ def test_mods():                                   # Mods > Game mods: the mods 
         assert saved["mods_order"][:2] == ["CoolParts_P", "Cheap"] and r["mods"][0]["id"] == "CoolParts_P", saved
         r = mods.action({"cmd": "off", "id": "CoolParts_P"}, saved, save, w=w)
         assert saved["mods_off"] == ["CoolParts_P"] and not r["mods"][0]["on"] and os.path.isfile(os.path.join(md, "CoolParts_P.pak"))
-        assert mods.count(saved) == (2, 3), mods.count(saved)   # the Mods card: by file names, a pak + text mod counted once
+        assert r["mods"][2]["left"] and mods.count(saved) == (1, 3), mods.count(saved)
+        assert r["mods"][0]["files"] == ["CoolParts_P.mhmod", "CoolParts_P.pak"], r["mods"][0]   # the Selected mod panel lists the file names   # the Mods card: a pak + text mod counted once; the encrypted pak left out, as on the page
         r = mods.action({"cmd": "on", "id": "CoolParts_P"}, saved, save, w=w)
         assert saved["mods_off"] == [] and r["mods"][0]["on"]
         r = mods.action({"cmd": "prefer", "id": "CoolParts_P", "on": True}, saved, save, w=w)
@@ -1252,6 +1660,24 @@ def test_mods():                                   # Mods > Game mods: the mods 
     print("mods ok")
 
 
+def test_mod_text_files():                         # a text mod from Notepad (a BOM), and a result.txt caught half written
+    import mods
+    t, w, undo = _mods_env()
+    try:
+        p = os.path.join(mods.store_dir(), "Cheap.mhmod")
+        with open(p, "w", encoding="utf-8-sig") as f:
+            f.write("name Cheap trucks\nset Vehicles TruckA Price 100\n")
+        assert mods._text(p) == ({"name": "Cheap trucks"}, ["set Vehicles TruckA Price 100"]), mods._text(p)
+        os.makedirs(mods.loader_dir(w), exist_ok=True)
+        with open(os.path.join(mods.loader_dir(w), "result.txt"), "w", encoding="utf-8") as f:
+            f.write("when\tbefore world 1\ntook\t12\nmod\tA\t1\t2\t3\nmod\tB\t1\t2\t\n")
+        r = mods.result(w)
+        assert r["ms"] == 12 and r["mods"]["A"]["added"] == 1 and "added" not in r["mods"].get("B", {}), r
+    finally:
+        undo()
+    print("mod text files ok")
+
+
 def test_build():                                  # one MotorHub_P.pak from the mods, and load.txt for the loader
     import ingame
     import mods
@@ -1269,7 +1695,7 @@ def test_build():                                  # one MotorHub_P.pak from the
             f.seek(-P.FOOT + 16, 2)
             f.write(b"\1")
         settings = {"mods_order": ["A", "B", "Locked"], "mods_prefer": ["A"]}
-        msg = mods.build(w, settings)
+        mods.build(w, settings)
         built = mods.built_pak(w)
         got = {f["path"]: f for f in P.read(built)["files"]}
         raw = lambda f: open(f["src"], "rb").read()[f["start"]:f["start"] + f["size"]]
@@ -1447,6 +1873,12 @@ def test_find_mod():                               # the game's MOD menu state, 
         assert len([d for d in os.listdir(mods.store_dir()) if d.startswith("save-backup-")]) == 1   # backed up once a day
         r = mods.action({"cmd": "bisect", "step": "stop"}, settings, save, w=w)
         assert r["bisect"] is None and on() == ["A", "B", "D"], settings
+        shutil.rmtree(os.path.join(sd, "SaveGames"))         # no saves found: nothing is backed up, and it says so
+        for d in [d for d in os.listdir(mods.store_dir()) if d.startswith("save-backup-")]:
+            shutil.rmtree(os.path.join(mods.store_dir(), d))
+        r = mods.action({"cmd": "bisect", "step": "start"}, settings, save, w=w)
+        assert r["bisect"] and "backed up in" not in r["message"] and "No saves" in r["message"], r["message"]
+        mods.action({"cmd": "bisect", "step": "stop"}, settings, save, w=w)
     finally:
         mods.saved_dir = real_saved
         undo()
@@ -1514,6 +1946,76 @@ def test_mod_list():                               # Share mod list / Import mod
     print("mod list ok")
 
 
+def test_mods_game_update():                       # a game update: paks from before it are held back until replaced or allowed
+    import time
+    import ingame
+    import mods
+    import pak as P
+    t, _, undo = _mods_env()
+    real = mods.saved_dir
+    try:
+        steamapps = os.path.join(t, "steamapps")
+        w = os.path.join(steamapps, "common", "Motor Town", ingame.WIN64)
+        os.makedirs(mods.loader_dir(w)); os.makedirs(mods.paks_dir(w))
+        mods.saved_dir = lambda w: os.path.join(t, "Saved")
+        os.makedirs(os.path.join(t, "Saved", "SaveGames"))
+        open(os.path.join(t, "Saved", "SaveGames", "0.sav"), "w").write("mine")
+
+        def steam(build, at):
+            with open(os.path.join(steamapps, "appmanifest_1369670.acf"), "w") as f:
+                f.write(f'"AppState"\n{{\n\t"buildid"\t\t"{build}"\n\t"LastUpdated"\t\t"{at:.0f}"\n}}\n')
+
+        def put_in(name, data=b"t"):
+            P.make(os.path.join(mods.store_dir(), name + ".pak"), {f"MotorTown/Content/{name}/DT_{name}.uasset": data})
+
+        def act(**body):
+            r = mods.action(body, saved, lambda **k: saved.update(k), w=w)
+            end = time.time() + 10
+            while mods.job["busy"] and time.time() < end:
+                time.sleep(0.01)
+            assert not mods.job["busy"] and not mods.job["error"], mods.job["error"]
+            return {m["id"]: m for m in r["mods"]}
+
+        def held():
+            return sorted(i for i, m in act().items() if m["held"])
+
+        def load():
+            return open(os.path.join(mods.loader_dir(w), "load.txt"), encoding="utf-8").read()
+        backups = lambda: [n for n in os.listdir(mods.store_dir()) if n.startswith("save-backup-")]
+        saved, now = {}, time.time()
+        steam(100, now - 100)
+        put_in("A"); put_in("B")
+        open(os.path.join(mods.store_dir(), "Text.mhmod"), "w").write("set Vehicles CarA Price 5\n")
+        assert held() == [] and load().count("built 100") == 2 and not backups(), load()   # the text mod needs none
+        fp = mods.built()["fingerprint"]
+        steam(200, now)
+        assert held() == ["A", "B"] and load().count("built 100") == 2, load()
+        assert "updated" in act()["A"]["warn"][0], act()["A"]
+        assert len(backups()) == 1, "the saves weren't copied at the update"
+        put_in("A", b"for the new game")                                                   # a new version of the mod
+        assert held() == ["B"] and "built 200" in load(), load()
+        act(cmd="anyway", id="B")
+        assert held() == [] and load().count("built 200") == 2, load()
+        put_in("A")                                                                         # the first set again
+        act()
+        assert mods.built()["fingerprint"] == fp, "the game build is in the mod list's fingerprint"
+        # settings from a MotorHub that kept no builds: its last build older than the game's update = from before it
+        rec = mods.built()
+        saved.clear(); saved["mods_off"] = []
+        mods.recording.write_json(os.path.join(mods.store_dir(), "built.json"), dict(rec, at=now - 50))
+        assert held() == ["A", "B"], saved
+        put_in("C")
+        assert held() == ["A", "B"], "a mod put in after the update is held back"
+        # no Steam manifest: nothing held, what was noted is kept
+        kept = dict(saved["mods_builds"])
+        os.remove(os.path.join(steamapps, "appmanifest_1369670.acf"))
+        assert held() == [] and saved["mods_builds"] == kept
+    finally:
+        mods.saved_dir = real
+        undo()
+    print("mods game update ok")
+
+
 def test_loader():
     """The mod loader's Lua against stand-ins for UE4SS and the game's tables (test_loader.lua), in a scratch Mods folder."""
     import shutil
@@ -1523,7 +2025,7 @@ def test_loader():
         return print("loader skipped (no luajit or lua)")
     here = os.path.dirname(os.path.abspath(__file__))
     with tempfile.TemporaryDirectory() as t:
-        s = os.path.join(t, "Mods", "MotorHubMods", "Scripts")
+        s = os.path.join(t, "steamapps", "common", "Motor Town", "MotorTown", "Binaries", "Win64", "ue4ss", "Mods", "MotorHubMods", "Scripts")
         os.makedirs(s)
         shutil.copy(os.path.join(APP, "src", "ingame", "MotorHubMods", "Scripts", "main.lua"), s)
         r = subprocess.run([lua, os.path.join(here, "test_loader.lua"), os.path.join(s, "main.lua")], capture_output=True, text=True, timeout=60)
@@ -1587,7 +2089,7 @@ def test_mod_cards():                              # the Mods menu's cards: one 
         for n in ("A.mhmod", "B.mhmod", "C_P.pak", "C_P.mhmod"):
             open(os.path.join(mods.store_dir(), n), "w").close()
         r = app.mod_cards()
-        assert r["ingame"] == {"found": True, "mod": False, "busy": False, "outdated": False, "bundle": ingame.bundle_id()} and r["mods"]["on"] == 2 and r["mods"]["all"] == 3, r
+        assert r["ingame"] == {"found": True, "mod": False, "busy": False, "outdated": False, "bundle": ingame.bundle_id()} and r["mods"]["on"] == 1 and r["mods"]["all"] == 3, r   # C_P.pak empty: can't be read, not on
         assert app.action("modcards") == r
         import pak as P
         P.make(os.path.join(mods.store_dir(), "C_P.pak"), {"MotorTown/Content/C/DT_C.uasset": b"c"})   # a pak the page can read
@@ -1597,6 +2099,23 @@ def test_mod_cards():                              # the Mods menu's cards: one 
         r, page = app.mod_cards(), mods.action({}, app.load_settings(), app.save_settings, w=w)
         assert r["mods"]["all"] == len(page["mods"]) == 4 + len(odd), (r, page["mods"])
         assert r["mods"]["on"] == len([m for m in page["mods"] if m["on"] and not m["left"]]) == 2, (r, page["mods"])
+        bad = os.path.join(mods.store_dir(), "Broken.pak")   # a pak whose file list can't be read: listed, not on
+        with open(bad, "wb") as f:
+            f.write(b"not a pak")
+        r, page = app.mod_cards(), mods.action({}, app.load_settings(), app.save_settings, w=w)
+        assert r["mods"]["all"] == 5 + len(odd) and r["mods"]["on"] == 2, r
+        assert r["mods"]["on"] == len([m for m in page["mods"] if m["on"] and not m["left"]]), (r, page["mods"])
+        P.make(bad, {"MotorTown/Content/Broken/DT_B.uasset": b"b"})   # a fresh copy (a new size): read again, on
+        assert app.mod_cards()["mods"]["on"] == 3
+        if os.name != "nt" and os.geteuid() != 0:   # can't be opened for a while (no new stamp): off, then on again
+            shut = os.path.join(mods.store_dir(), "Shut.pak")
+            P.make(shut, {"MotorTown/Content/Shut/DT_S.uasset": b"s"})
+            os.chmod(shut, 0)
+            try:
+                assert app.mod_cards()["mods"]["on"] == 3
+            finally:
+                os.chmod(shut, 0o644)
+            assert app.mod_cards()["mods"]["on"] == 4, "a pak that couldn't be opened once stays off"
         for _ in range(250):                      # the status started a build: done before the folder goes
             if not mods.job["busy"]:
                 break
@@ -1632,7 +2151,7 @@ def test_dedicated_config():
         c = D.save_config({"ServerName": "Mine", "MaxPlayers": 12, "Other": 5})
         assert c["ServerName"] == "Mine" and c["MaxPlayers"] == 12 and c["Other"] == [1], c
         assert D.load_config() == c
-        assert (os.stat(D.config_path()).st_mode & 0o777) == 0o600 or D.WIN, oct(os.stat(D.config_path()).st_mode)
+        assert (os.stat(D.config_path()).st_mode & 0o777) == 0o600 or S.WIN, oct(os.stat(D.config_path()).st_mode)
         for bad in ({"MaxPlayers": "lots"}, {"MaxPlayers": True}, {"MaxPlayers": 0}, {"MaxPlayers": 101},
                     {"HostWebAPIServerPort": 0}, {"HostWebAPIServerPort": 65536}):
             try:
@@ -1659,7 +2178,7 @@ def test_dedicated_steamcmd():
 
     def archive(files):
         b = io.BytesIO()
-        if D.WIN:
+        if S.WIN:
             with zipfile.ZipFile(b, "w") as z:
                 for n, d in files.items():
                     z.writestr(n, d)
@@ -1671,7 +2190,7 @@ def test_dedicated_steamcmd():
                     z.addfile(i, io.BytesIO(d))
         return b.getvalue()
     try:
-        good = {"steamcmd.exe": b"x"} if D.WIN else {"steamcmd.sh": b"#!/bin/sh", "linux32/steamcmd": b"x"}
+        good = {"steamcmd.exe": b"x"} if S.WIN else {"steamcmd.sh": b"#!/bin/sh", "linux32/steamcmd": b"x"}
         bad = {**good, "../evil": b"x"}
         try:
             D.get_steamcmd(data=archive(bad))
@@ -1681,7 +2200,7 @@ def test_dedicated_steamcmd():
         assert not os.path.exists(os.path.join(D.server_dir(), "evil"))
         assert not os.path.exists(os.path.join(D.server_dir(), "steamcmd"))
         assert D.get_steamcmd(data=archive(good)) == D.steamcmd_path() and os.path.isfile(D.steamcmd_path())
-        if not D.WIN:
+        if not S.WIN:
             assert os.access(D.steamcmd_path(), os.X_OK)
         assert D.install_cmd("me") == [D.steamcmd_path(), "+@sSteamCmdForcePlatformType", "windows",
                                        "+force_install_dir", D.game_dir(), "+login", "me",
@@ -1709,7 +2228,7 @@ def test_dedicated_process():
     real_libs = ingame.libraries
 
     def alive(pid):
-        if D.WIN:
+        if S.WIN:
             return str(pid) in subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
         try:
             with open(f"/proc/{pid}/stat") as f:
@@ -1720,7 +2239,7 @@ def test_dedicated_process():
         kid = os.path.join(t, "kid.pid")
         code = ("import subprocess, sys, time; p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
                 f"open({kid!r}, 'w').write(str(p.pid)); time.sleep(60)")
-        if D.WIN:                      # the name check reads the image name: a python.exe copy named as the server
+        if S.WIN:                      # the name check reads the image name: a python.exe copy named as the server
             exe = os.path.join(t, D.EXE)
             shutil.copy(sys.executable, exe)
             cmd = [exe, "-c", code]
@@ -1750,7 +2269,7 @@ def test_dedicated_process():
         with open(os.path.join(D.server_dir(), "server.pid"), "w") as f:   # pid of a live process that isn't the server
             f.write(str(os.getpid()))
         assert D.running() is None and not os.path.exists(os.path.join(D.server_dir(), "server.pid"))
-        if not D.WIN:   # found by its exe path only (Wine runs it in a session of its own): asked to stop, given time to save
+        if not S.WIN:   # found by its exe path only (Wine runs it in a session of its own): asked to stop, given time to save
             ready, saved = os.path.join(t, "ready"), os.path.join(t, "saved")
             code = (f"import signal, sys, time\ndef stop(*a):\n    time.sleep(0.3); open({saved!r}, 'w').close(); sys.exit(0)\n"
                     f"signal.signal(signal.SIGTERM, stop); open({ready!r}, 'w').close(); time.sleep(60)")
@@ -1763,7 +2282,7 @@ def test_dedicated_process():
             assert D.close() is True
             p.wait(5)
             assert os.path.exists(saved), "killed before it could save"
-        if not D.WIN:
+        if not S.WIN:
             lib = os.path.join(t, "lib")
             proton = os.path.join(lib, "steamapps", "common", "Proton - Experimental", "proton")
             os.makedirs(os.path.dirname(proton))
@@ -1876,12 +2395,6 @@ def test_dedicated_review():                       # fixes from the final review
     import dedicated as D
     t, undo = _dedi_dir()
     try:
-        # SteamCMD's terminal stays open at the end, so a failed login can be read
-        c = D.terminal_cmd(["C:\\my steam\\steamcmd.exe", "+quit"]) if D.WIN else D.terminal_cmd(["steamcmd", "+quit"])
-        if D.WIN:
-            assert c == 'cmd /s /k ""C:\\my steam\\steamcmd.exe" +quit"', c
-        else:
-            assert c[-2:] == ["steamcmd", "+quit"] and any("read" in a for a in c), c
         # no Start while SteamCMD still installs
         os.makedirs(os.path.dirname(D.exe_path()))
         open(D.exe_path(), "w").close()
@@ -1905,7 +2418,7 @@ def test_dedicated_review():                       # fixes from the final review
             assert "copied" in str(e), e
         finally:
             D.job["busy"] = False
-        if not D.WIN:   # a server whose launcher died (no pid file) is still found by its exe path, and Close ends it
+        if not S.WIN:   # a server whose launcher died (no pid file) is still found by its exe path, and Close ends it
             orphan = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", D.exe_path()], start_new_session=True)
             try:
                 assert D.running() == orphan.pid
@@ -1966,7 +2479,7 @@ def test_dedicated_mods():                         # Server card: MotorHub's mod
                   "MotorTown/Binaries/Win64/ue4ss/Mods/MotorHubMods/load.txt", "MotorTown/Binaries/Win64/ue4ss/Mods/mods.txt",
                   "MotorTown/Content/Paks/MotorHub_P.pak"):
             assert n in names, (n, names)
-        if not D.WIN:                              # Proton loads UE4SS's dwmapi.dll only with this
+        if not S.WIN:                              # Proton loads UE4SS's dwmapi.dll only with this
             env = {}
             real = D.subprocess.Popen
             D.subprocess.Popen = lambda cmd, **kw: (env.update(kw["env"]), real([sys.executable, "-c", "pass"]))[1]
@@ -1981,55 +2494,7 @@ def test_dedicated_mods():                         # Server card: MotorHub's mod
     print("dedicated mods ok")
 
 
-if __name__ == "__main__":
-    test_roundtrip(); print("roundtrip ok")
-    test_analysis()
-    test_lap_times()
-    test_pause_and_silence(); print("pause/silence ok")
-    test_udp_and_mcp()
-    test_truck_layout()
-    test_recording()
-    test_bad_packets()
-    test_handling_no_rear_contact()
-    test_wheel_missing()
-    test_recording_folder_gone()
-    test_recording_write_error()
-    test_write_text_parallel()
-    test_receiver_reopens()
-    test_layouts()
-    test_log()
-    test_close_reason()
-    test_stream()
-    test_dashboard_pages()
-    test_listen_setting()
-    test_version()
-    test_settings_saves()
-    test_settings_bad()
-    test_welcome()
-    test_welcome_test_data()
-    test_welcome_upgrade()
-    test_gtk_signals()
-    test_claude_cmd()
-    test_update_check()
-    test_launcher()
-    test_chat()
-    test_post_guard()
-    test_ingame()
-    test_pak()
-    test_real_pak()
-    test_mods()
-    test_build()
-    test_build_busy()
-    test_find_mod()
-    test_mod_list()
-    test_examples()
-    test_mod_cards()
-    test_mod()
-    test_loader()
-    test_dedicated_config()
-    test_dedicated_steamcmd()
-    test_dedicated_process()
-    test_dedicated_status()
-    test_dedicated_action()
-    test_dedicated_review()
-    test_dedicated_mods()
+if __name__ == "__main__":   # every test_ function, in the order they are written (some use what an earlier one set up)
+    for name, test in list(globals().items()):
+        if name.startswith("test_") and callable(test):
+            test()

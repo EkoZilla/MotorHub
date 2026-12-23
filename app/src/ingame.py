@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -28,6 +29,7 @@ UE4SS_MB = 8.8
 EXE = "MotorTown-Win64-Shipping.exe"
 WIN64 = os.path.join("MotorTown", "Binaries", "Win64")
 GAME = os.path.join("steamapps", "common", "Motor Town")
+APP_ID = "1369670"                # Motor Town on Steam
 MOD = "MotorHubHUD"
 LOADER = "MotorHubMods"   # the mod loader (mods.py): other mods' rows into the game's tables
 OURS = (MOD, LOADER)
@@ -37,7 +39,6 @@ SKIP = ("vkd3d-proton.cache",)   # Proton's shader cache: rebuilt by itself, not
 KEEP = 3                          # newest backups kept, plus the very first one (the clean game)
 LAUNCH = 'WINEDLLOVERRIDES="dwmapi=n,b" %command%'   # Proton loads UE4SS's dwmapi.dll only with this
 SHM = "/dev/shm/motorhub"   # Linux: live.txt lives in RAM (tmpfs), never on the disk; the game sees it as Z:/dev/shm/motorhub
-WIN = sys.platform == "win32"
 
 # id, label, parts of the game's driving HUD, hidden by default. Names found in the game 2026-12-09 (UE4SS dump).
 PIECES = [
@@ -63,8 +64,7 @@ DEFAULT_SHOW = [p[0] for p in SHOW]
 TIRE = [(0, 134, 187, 216), (0.2, 11, 123, 193), (0.4, 237, 196, 19), (0.58, 237, 196, 19), (0.78, 244, 120, 79), (1, 216, 96, 101)]   # as tires.js
 OFFROAD, BROWN = (1, 2, 10, 11), (110, 72, 38)
 
-_lock = threading.Lock()
-job = {"busy": False, "step": "", "error": "", "done": ""}
+job = S.Job("in game", thread="ingame", done="")
 
 
 def mod_dir():
@@ -107,8 +107,11 @@ def live_text(st, show):
         return "on=0\n"
     g = s["gear"]
     ratio = s["rpm"] / s["max_rpm"] if s["max_rpm"] else 0
-    wh = s["wheels"]
-    tires = [wh.get(k) for k in ("FL", "FR", "RL", "RR")] if all(k in wh for k in ("FL", "FR", "RL", "RR")) else list(wh.values())[:4]
+    ws, tires = list(s["wheels"].values()), []
+    for end in (max, min) if ws else ():   # the four corners by position (the game's slot order isn't left to right):
+        f = end(w["fwd"] for w in ws)      # front-most and rear-most axle, outer left then outer right
+        axle = [w for w in ws if abs(w["fwd"] - f) < 0.35]
+        tires += [min(axle, key=lambda w: w["right"]), max(axle, key=lambda w: w["right"])]
     a, race, fl, cap, boost = s["aids"], s["race"], s.get("fuel_l"), s.get("fuel_cap_l"), s.get("boost_bar")
     ff = fl / cap if fl is not None and cap else 0
     out = {"on": 1, "t": round(time.time(), 3), "show": ",".join(show), "speed": round(s["speed_kmh"]), "gear": "R" if g < 0 else "N" if g == 0 else g,
@@ -126,9 +129,14 @@ def live_text(st, show):
 def live_path(w):
     """Where live.txt goes. Linux: RAM (/dev/shm), so ~30 writes a second never reach the SSD; the mod reads it
     through Wine's Z: drive. Windows: the mod's folder, as a temporary file kept in memory (see write_live)."""
-    if WIN:
+    if S.WIN:
         return os.path.join(w, MODS, MOD, "live.txt")
     os.makedirs(SHM, mode=0o700, exist_ok=True)
+    st = os.lstat(SHM)                 # /dev/shm is open to every account: only this user's own folder, closed to the others
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        raise PermissionError(f"{SHM} belongs to another account on this PC")
+    if st.st_mode & 0o077:
+        os.chmod(SHM, 0o700)
     return os.path.join(SHM, "live.txt")
 
 
@@ -144,7 +152,7 @@ def _release_live():
         _live["fd"] = _live["path"] = None
 
 
-def write_live(w, text, in_place=WIN):
+def write_live(w, text, in_place=S.WIN):
     """Linux: a new file in RAM (/dev/shm), renamed over the old one. Windows: one file, created as temporary
     (O_SHORT_LIVED: Windows keeps it in its memory cache and writes it to the disk only if memory runs short), kept
     open and overwritten in place at a fixed size, so no new file, rename or size change reaches the disk. A read
@@ -208,7 +216,7 @@ def feed(st, settings, every=1 / 30):
 # ---- finding the game ----
 
 def steam_roots():
-    if WIN:
+    if S.WIN:
         roots = []
         try:
             import winreg
@@ -250,15 +258,28 @@ def find_game(saved=None, roots=None):
     return win64(saved) or next((w for w in (win64(os.path.join(lib, GAME)) for lib in libraries(roots)) if w), None)
 
 
+RUNNING_REUSE_S = 2.0   # a "running" answer is reused this long: the Mods pages ask every second (Windows: a tasklist each)
+_seen_running = 0.0     # time.monotonic() the game was last seen running
+
+
 def game_running():
-    if WIN:
+    """Whether Motor Town runs. Only "running" is reused (RUNNING_REUSE_S): "not running" is always checked again,
+    so nothing is changed in the game folder on an old answer."""
+    global _seen_running
+    if time.monotonic() - _seen_running < RUNNING_REUSE_S:
+        return True
+    if S.WIN:
         try:
             out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {EXE}", "/NH"], capture_output=True, text=True,
                                  creationflags=0x08000000, timeout=5).stdout
-            return EXE.lower() in out.lower()
-        except Exception:   # can't tell: say it runs, so no file is changed under a running game
+            on = EXE.lower() in out.lower()
+        except Exception:   # can't tell: say it runs, so no file is changed under a running game (not reused: asked again)
             return True
-    return bool(pids(EXE))
+    else:
+        on = bool(pids(EXE))
+    if on:
+        _seen_running = time.monotonic()
+    return on
 
 
 def pids(text):
@@ -278,11 +299,7 @@ def pids(text):
 # ---- what is installed ----
 
 def load_record():
-    try:
-        with open(record_path(), encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
+    return recording.read_json(record_path())
 
 
 def ue4ss_present(w):
@@ -310,20 +327,19 @@ def backups():
 
 
 def status(w, hide, show=DEFAULT_SHOW):
-    with _lock:
-        j = dict(job)
+    j = job.state()
     on = bool(w) and mod_present(w)
     return {"dir": w or "", "found": bool(w), "ue4ss": bool(w) and ue4ss_present(w), "mod": on,
             "ours": bool(load_record().get("ue4ss")), "running": game_running(), "job": j, "backups": backups(),
             "hide": hide, "pieces": [{"id": i, "name": n, "default": d} for i, n, _, d in PIECES],
             "show": show, "draw": [{"id": i, "name": n} for i, n in SHOW],
-            "launch": LAUNCH, "linux": not WIN, "ue4ss_version": UE4SS_VERSION, "ue4ss_mb": UE4SS_MB,
+            "launch": LAUNCH, "linux": not S.WIN, "ue4ss_version": UE4SS_VERSION, "ue4ss_mb": UE4SS_MB,
             "backup_dir": backup_root(), "outdated": bool(on and outdated(w))}
 
 
 # ---- backup ----
 
-def _sha(path):
+def file_sha(path):
     """SHA-256 of a file in hex; "" when it doesn't exist."""
     h = hashlib.sha256()
     try:
@@ -346,6 +362,20 @@ def _files(w, leave=()):
     return sorted(out)
 
 
+def game_build(w, key="buildid"):
+    """Steam's build id of the game installed at w (from steamapps/appmanifest_<id>.acf), or another of its numbers
+    (LastUpdated: when Steam last updated it); "" when unknown."""
+    steamapps = w
+    for _ in range(5):   # Win64 -> Binaries -> MotorTown -> Motor Town -> common -> steamapps
+        steamapps = os.path.dirname(steamapps)
+    try:
+        with open(os.path.join(steamapps, f"appmanifest_{APP_ID}.acf"), encoding="utf-8") as f:
+            m = re.search(rf'"{key}"\s+"(\d+)"', f.read())
+        return m.group(1) if m else ""
+    except OSError:
+        return ""
+
+
 def backup(w, step=lambda s: None):
     """Copy of the game's Win64 folder, every file checked against the original. No backup, no install."""
     added = set(load_record().get("added", []))   # MotorHub's own files are not the game's: Remove takes them out
@@ -361,15 +391,15 @@ def backup(w, step=lambda s: None):
             src, to = os.path.join(w, rel), os.path.join(dst, "Win64", rel)
             os.makedirs(os.path.dirname(to), exist_ok=True)
             shutil.copy2(src, to)
-            a = _sha(src)
-            if _sha(to) != a:
+            a = file_sha(src)
+            if file_sha(to) != a:
                 raise OSError(f"the backup copy of {rel} doesn't match the game's file. Nothing was changed: try Install again.")
             out[rel] = {"size": os.path.getsize(src), "sha256": a}
     except Exception:
         shutil.rmtree(dst, ignore_errors=True)   # no backup.json, so it would never be listed or pruned
         raise
     recording.write_json(os.path.join(dst, "backup.json"), {"game_dir": w, "made": time.strftime("%Y-%m-%d %H:%M:%S"),
-                                                            "files": out}, indent=1)
+                                                            "game_build": game_build(w), "files": out}, indent=1)
     names = [b["name"] for b in backups()]
     for old in names[1:-KEEP]:   # the first (the clean game) and the newest KEEP stay
         shutil.rmtree(os.path.join(backup_root(), old), ignore_errors=True)
@@ -383,7 +413,15 @@ def _download(tls=None):
         return r.read(64 << 20)
 
 
-def _inside(root, name, what):
+def fetch_ue4ss(tls=None, zip_bytes=None, sha256=UE4SS_SHA256):
+    """UE4SS's zip, downloaded (or zip_bytes: tests) and checked against its pinned SHA-256; RuntimeError if it doesn't match."""
+    data = zip_bytes if zip_bytes is not None else _download(tls)
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise RuntimeError("The UE4SS download doesn't match the expected file. Nothing was changed: try Install again.")
+    return data
+
+
+def inside(root, name, what):
     """Where an archive member lands under root; ValueError for any path that would leave it."""
     name = name.replace("\\", "/")
     to = os.path.realpath(os.path.join(root, *name.split("/")))
@@ -392,13 +430,13 @@ def _inside(root, name, what):
     return to
 
 
-def _members(z, w):
+def zip_members(z, w):
     """Files of the zip and where they go: refuses any that would land outside the Win64 folder."""
     out = []
     for i in z.infolist():
         if i.is_dir():
             continue
-        out.append((i, os.path.relpath(_inside(w, i.filename, "the UE4SS download"), os.path.realpath(w))))
+        out.append((i, os.path.relpath(inside(w, i.filename, "the UE4SS download"), os.path.realpath(w))))
     return out
 
 
@@ -479,11 +517,15 @@ def bundle_id():
     return h.hexdigest()[:12]
 
 
+def closed():
+    if game_running():
+        raise RuntimeError("Close Motor Town first: its files can't be changed while it runs.")
+
+
 def update(w, step=lambda s: None):
     """Copies this MotorHub's mod files over the installed ones; UE4SS, the backups and the player's settings
     (hide.txt, show.txt, layout.txt) stay as they are."""
-    if game_running():
-        raise RuntimeError("Close Motor Town first: its files can't be changed while it runs.")
+    closed()
     if not mod_present(w):
         raise RuntimeError("MotorHub's mod isn't in the game: press Install.")
     rec = load_record()
@@ -499,8 +541,7 @@ def update(w, step=lambda s: None):
 
 
 def install(w, hide, tls=None, zip_bytes=None, sha256=UE4SS_SHA256, step=lambda s: None):
-    if game_running():
-        raise RuntimeError("Close Motor Town first: its files can't be changed while it runs.")
+    closed()
     rec = load_record()
     added = set(rec.get("added", []))
     ours = bool(rec.get("ue4ss"))
@@ -511,11 +552,8 @@ def install(w, hide, tls=None, zip_bytes=None, sha256=UE4SS_SHA256, step=lambda 
     z = None
     if not ue4ss_present(w):   # download and check first: a bad download leaves no backup and no change behind
         step(f"Downloading UE4SS {UE4SS_VERSION} from GitHub")
-        data = zip_bytes if zip_bytes is not None else _download(tls)
-        if hashlib.sha256(data).hexdigest() != sha256:
-            raise RuntimeError("The UE4SS download doesn't match the expected file. Nothing was changed: try Install again.")
-        z = zipfile.ZipFile(io.BytesIO(data))
-        members = _members(z, w)
+        z = zipfile.ZipFile(io.BytesIO(fetch_ue4ss(tls, zip_bytes, sha256)))
+        members = zip_members(z, w)
     step("Backing up the game folder")
     name = backup(w, step)
     try:   # the record is written even when a copy fails midway: Remove then takes out what got copied
@@ -541,7 +579,7 @@ def install(w, hide, tls=None, zip_bytes=None, sha256=UE4SS_SHA256, step=lambda 
         recording.write_json(record_path(), {"game_dir": w, "installed": time.strftime("%Y-%m-%d %H:%M:%S"),
                                              "ue4ss": UE4SS_VERSION if ours else None,
                                              "backup": name, "added": sorted(added)}, indent=1)
-    return "Installed. " + ("Add the launch option below in Steam, then start the game." if not WIN else "Start the game.")
+    return "Installed. " + ("Add the launch option below in Steam, then start the game." if not S.WIN else "Start the game.")
 
 
 def remove(w, step=lambda s: None):
@@ -551,8 +589,7 @@ def remove(w, step=lambda s: None):
 
 
 def _remove(w, step):
-    if game_running():
-        raise RuntimeError("Close Motor Town first: its files can't be changed while it runs.")
+    closed()
     rec = load_record()
     step("Removing MotorHub's files from the game folder")
     real = os.path.realpath(w) + os.sep
@@ -579,49 +616,34 @@ def _remove(w, step):
             d = os.path.dirname(d)
     if os.path.exists(record_path()):
         os.remove(record_path())
-    return "Removed. The game shows its own HUD again" + (" (the Steam launch option can stay or go)." if not WIN else ".")
+    return "Removed. The game shows its own HUD again" + (" (the Steam launch option can stay or go)." if not S.WIN else ".")
 
 
 def restore(w, name, step=lambda s: None):
-    if game_running():
-        raise RuntimeError("Close Motor Town first: its files can't be changed while it runs.")
+    closed()
     if name not in [b["name"] for b in backups()]:
         raise ValueError(f"The backup {name} isn't there any more: pick another one from the list.")
-    remove(w, step)
     src = os.path.join(backup_root(), name)
     with open(os.path.join(src, "backup.json"), encoding="utf-8") as f:
-        files = json.load(f)["files"]
+        b = json.load(f)
+    files, was, now = b["files"], b.get("game_build", ""), game_build(w)
+    if was and now and was != now:   # older program files on a newer game: it would crash or not match servers
+        raise RuntimeError("This backup is from an older version of the game (Steam updated it since). Nothing was changed: "
+                           "use Remove, then Steam's Verify integrity of game files.")
+    missing = [rel for rel in files if not os.path.isfile(os.path.join(src, "Win64", rel))]
+    if missing:   # checked before anything is removed: a half-restored game folder is worse than none
+        raise RuntimeError(f"The backup {name} is missing {len(missing)} files, such as {missing[0]}. Nothing was changed: pick another backup.")
+    for i, rel in enumerate(files):
+        step(f"Checking the backup ({i + 1}/{len(files)})")
+        if file_sha(os.path.join(src, "Win64", rel)) != files[rel]["sha256"]:
+            raise RuntimeError(f"The backup {name} is damaged ({rel} isn't what was saved). Nothing was changed: pick another backup.")
+    remove(w, step)
     for i, rel in enumerate(files):
         step(f"Putting back the game files ({i + 1}/{len(files)})")
         to = os.path.join(w, rel)
         os.makedirs(os.path.dirname(to), exist_ok=True)
         shutil.copy2(os.path.join(src, "Win64", rel), to)
     return f"Restored the game folder from the backup of {name[:15].replace('_', ' ')}."
-
-
-def start(fn, *args, **kw):
-    """Runs install/update/remove/restore in the background; status() shows its step and the result."""
-    with _lock:
-        if job["busy"]:
-            return {"ok": False, "message": "Already working on it: wait until it is done."}
-        job.update(busy=True, step="Starting", error="", done="")
-
-    def step(s):
-        with _lock:
-            job["step"] = s
-
-    def run():
-        try:
-            msg = fn(*args, step=step, **kw)
-            with _lock:
-                job.update(busy=False, step="", done=msg)
-        except Exception as e:
-            S.log(f"in game: {fn.__name__} failed: {e!r}")
-            with _lock:
-                job.update(busy=False, step="", error=str(e))
-
-    threading.Thread(target=run, daemon=True, name="ingame").start()
-    return {"ok": True}
 
 
 def action(body, settings, save, tls=None):
@@ -645,18 +667,18 @@ def action(body, settings, save, tls=None):
         save(ingame_hide=hide)
         if w and mod_present(w):
             write_hide(w, hide)
-    if cmd in ("status", "dir", "hide", "show"):
+    if cmd in ("status", "dir", "hide", "show"):   # install, update, remove, restore run in the background: status() shows their step
         return {"ok": True, **status(w, hide, show)}
     if not w:
         return {"ok": False, "message": "Motor Town's folder wasn't found: enter it above."}
     if cmd == "install":
-        return start(install, w, hide, tls=tls() if callable(tls) else tls)
+        return job.try_start(install, w, hide, tls=tls() if callable(tls) else tls)
     if cmd == "update":
-        return start(update, w)
+        return job.try_start(update, w)
     if cmd == "remove":
-        return start(remove, w)
+        return job.try_start(remove, w)
     if cmd == "restore":
-        return start(restore, w, str(body.get("name") or ""))
+        return job.try_start(restore, w, str(body.get("name") or ""))
     raise ValueError(f"unknown in-game command {cmd!r}")
 
 

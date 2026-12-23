@@ -13,6 +13,7 @@ import functools
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -72,6 +73,8 @@ def app_dir():
     return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
+# how to run this program again with other arguments: the built app is one executable
+SELF = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.join(app_dir(), "motorhub.pyw")]
 FOLDER = "MotorHub"     # every file the app writes lives in this folder
 @functools.cache
 def data_dir():
@@ -88,7 +91,7 @@ def data_dir():
 
 
 def user_dir():
-    if os.name == "nt":
+    if S.WIN:
         base = os.environ.get("APPDATA") or os.path.expanduser("~")
     elif sys.platform == "darwin":
         base = os.path.expanduser("~/Library/Application Support")
@@ -101,9 +104,39 @@ def default_dir():
     return os.environ.get("MT_RECORD_DIR") or os.path.join(data_dir(), "recordings")
 
 
+def read_json(path, default=None):
+    """A JSON file's content; default ({} if None) when it is missing or can't be read. utf-8-sig: a BOM is fine too."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {} if default is None else default
+
+
+def read_kept(path):
+    """A JSON file only the user has (settings, dashboards, chats): {} when there is none yet, and when it is broken; then
+    a copy stays as <file>.bad, since the next save writes over it. OSError when it is there but can't be read just now
+    (locked, no permission): the caller must not save then, that would wipe it."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+    except ValueError as e:
+        name = os.path.basename(path)
+        if not os.path.exists(path + ".bad"):   # the first broken one is kept
+            try:
+                shutil.copyfile(path, path + ".bad")
+                S.log(f"{name} can't be read ({e}): copied to {name}.bad")
+            except OSError as e2:
+                S.log(f"{name} can't be read ({e}) nor copied: {e2}")
+        return {}
+
+
 def write_json(path, doc, **kw):
     """Write a JSON file in one go: a temp file of this thread first, then swapped in, so a crash or a save
     at the same time (another thread, the overlay process) never leaves half a file."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)   # data_dir() made MotorHub's folder once: it may be gone since
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(doc, f, **kw)
@@ -119,6 +152,31 @@ def write_text(path, text):
         with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         os.replace(path + ".tmp", path)
+
+
+SETTINGS = "settings.json"   # the app's settings (Settings page, window and HUD places, mods), next to layouts.json
+settings_lock = threading.RLock()   # settings.json: one read or write at a time in this process (app.listen holds it around its save)
+
+
+def _settings():
+    d = read_kept(os.path.join(data_dir(), SETTINGS))
+    return d if isinstance(d, dict) else {}
+
+
+def load_settings():
+    with settings_lock:   # Windows can't swap the file in while it is open here
+        try:
+            return _settings()
+        except OSError as e:
+            S.log(f"settings.json can't be read just now: {e}")
+            return {}
+
+
+def save_settings(**kw):
+    """Changes some settings and keeps the rest: OSError when the rest can't be read. Saves can come at once from several
+    threads (window events) and from the Linux overlay process, so each has its own temp file and the read and write go together."""
+    with settings_lock:
+        write_json(os.path.join(data_dir(), SETTINGS), {**_settings(), **kw}, indent=1)
 
 
 def _num(v, d):
@@ -225,21 +283,42 @@ _cache = {}
 _cache_lock = threading.Lock()
 
 
+def read_session(d):
+    """A recording folder's session.json, checked: recordings are shared, so it can be damaged or made to do harm. ValueError
+    when it isn't one. Run ids are whole numbers and a run's file is a name in this folder; other laps are left out."""
+    try:
+        with open(os.path.join(d, "session.json"), encoding="utf-8") as f:
+            doc = json.load(f)
+        for r in doc["runs"]:
+            if type(r["id"]) is not int or type(r["samples"]) is not int or not 0 <= r["samples"] < 1e9 \
+                    or os.path.basename(r["file"]) != r["file"] or ":" in r["file"]:
+                raise ValueError("a run with a bad id, sample count or file name")
+            r.update({k: str(r[k]) for k in ("label", "notes", "vehicle_name", "vehicle_key")})
+            for w in r["wheels"]:
+                if not ("label" in w and abs(w["forward_m"]) < 1e6 and abs(w["right_m"]) < 1e6):   # NaN fails it too
+                    raise ValueError("a wheel without a label or a place")
+        doc.update({k: str(doc[k]) if doc.get(k) else None for k in ("started", "ended")})
+        doc["laps"] = [x for x in doc.get("laps") or [] if isinstance(x, dict) and type(x.get("run")) is int and type(x.get("lap")) is int
+                       and isinstance(x.get("time_s"), (int, float)) and abs(x["time_s"]) < 1e9]
+    except (AttributeError, KeyError, TypeError, RecursionError) as e:
+        raise ValueError(f"not a recording: {e!r}") from None
+    return doc
+
+
 def list_all(root=None):
     root = root or default_dir()
     out = []
     for name in sorted(os.listdir(root), reverse=True) if os.path.isdir(root) else []:
         d = os.path.join(root, name)
         try:
-            with open(os.path.join(d, "session.json"), encoding="utf-8") as f:
-                doc = json.load(f)
-        except (OSError, ValueError):
+            doc = read_session(d)
+            size = sum(os.path.getsize(os.path.join(d, n)) for n in os.listdir(d))
+        except (OSError, ValueError):   # not a recording, or damaged: the others still list
             continue
-        out.append({"name": name, "started": doc.get("started"), "ended": doc.get("ended"),
-                    "size_mb": round(sum(os.path.getsize(os.path.join(d, n)) for n in os.listdir(d)) / 1e6, 2),
+        out.append({"name": name, "started": doc["started"], "ended": doc["ended"], "size_mb": round(size / 1e6, 2),
                     "runs": [{"id": r["id"], "label": r["label"], "notes": r["notes"], "vehicle": r["vehicle_name"],
-                              "seconds": round(r["samples"] * S.KEEP_INTERVAL_S)} for r in doc.get("runs", [])],
-                    "laps": doc.get("laps", [])})
+                              "seconds": round(r["samples"] * S.KEEP_INTERVAL_S)} for r in doc["runs"]],
+                    "laps": doc["laps"]})
     return out
 
 
@@ -255,23 +334,21 @@ def path_of(name, root=None):
 
 def load(d):
     """A Store holding a recording's samples, runs and laps, so select/run_list/analyze work on it."""
-    key = os.path.join(d, "session.json")
     stamp = max(os.path.getmtime(os.path.join(d, n)) for n in os.listdir(d))
     with _cache_lock:
         hit = _cache.get(d)
         if hit and hit[0] == stamp:
             return hit[1]
-    with open(key, encoding="utf-8") as f:
-        doc = json.load(f)
+    doc = read_session(d)
     st = S.Store(history_s=10 ** 8)
-    st.laps = list(doc.get("laps", []))
-    for r in doc.get("runs", []):
+    st.laps = doc["laps"]
+    for r in doc["runs"]:
         wheels = [{"local_forward_m": w["forward_m"], "local_right_m": w["right_m"]} for w in r["wheels"]]
         labels = [w["label"] for w in r["wheels"]]
         st.runs.append({"id": r["id"], "label": r["label"], "notes": r["notes"], "vehicle_key": r["vehicle_key"],
                         "vehicle_name": r["vehicle_name"], "layout": S.make_layout(wheels),
                         "wheel_pos": [(w["forward_m"], w["right_m"]) for w in r["wheels"]],
-                        "started_at": doc.get("started", "")})
+                        "started_at": doc["started"] or ""})
         try:
             fh = open(os.path.join(d, r["file"]), newline="", encoding="utf-8")
         except OSError:

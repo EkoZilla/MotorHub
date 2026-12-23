@@ -1,7 +1,13 @@
 """Build the standalone app for the OS this runs on (PyInstaller cannot cross-compile).
 
-    pip install -r app/requirements.txt pyinstaller
+    pip install -r app/requirements-build.txt
     python app/build.py [0.2.0]  ->  dist/motorhub  (Linux)  or  dist/motorhub.exe  (Windows), in the project folder
+
+requirements-build.txt is what the released builds are made with: every package at one version with its SHA-256, so pip
+refuses any other file. Made for Linux and Windows from requirements.txt plus PyInstaller, only from packages at least a
+week old. To take newer ones (uv: https://docs.astral.sh/uv/), then run the tests and a build:
+    echo pyinstaller | uv pip compile - app/requirements.txt --universal --python-version 3.12 --generate-hashes
+        --no-annotate --upgrade --exclude-newer "7 days" -o app/requirements-build.txt
 
 The version comes from the release tag: GitHub Actions builds a pushed tag v0.2.0 as version 0.2.0. A local
 build takes it as the argument; without one (or a tag) the app is "dev". It is written to app/src/_version.py

@@ -8,9 +8,6 @@ optional in-game HUD).
 
 **[Quick setup](#quick-setup)** · **[📖 Full guide](docs/GUIDE.md)** · **[Download](https://github.com/EkoZilla/MotorHub/releases)**
 
-> [!TIP]
-> The **[Full guide](docs/GUIDE.md)** covers everything beyond the quick setup; see [Documentation](#documentation) for what is where.
-
 ## What it does
 - **Live dashboard** in its own window: rpm with shift lights, gear, speed, pedals, fuel, warning
   lamps, G-force, a track map, and tire and brake temperatures for every wheel, laid out per axle for
@@ -27,15 +24,11 @@ optional in-game HUD).
   of the game window (windowed or borderless), click-through while you drive.
 - **Optional, experimental: MotorHub's HUD inside the game**, in place of the game's own driving HUD,
   also in fullscreen. It installs the UE4SS mod loader; see the [guide](docs/guide/hud-in-game.md).
-  When a new MotorHub brings a newer version of its in-game mod, it tells you and updates it with one
-  click (**Update**); it never changes the game's files by itself.
+  It never changes the game's files by itself.
 - **Optional, experimental: other people's mods side by side** (Mods > Game mods): drop mods into a folder
   and MotorHub builds them into one, merged by its own mod loader, so mods that add parts, vehicles or cargo
-  stop overwriting each other and survive game updates. How to add one: [Game mods guide](docs/guide/game-mods.md);
+  stop overwriting each other. How to add one: [Game mods guide](docs/guide/game-mods.md);
   a dedicated server with the same mods: [Hosting a server](docs/guide/server.md).
-- **Clean, light look** with a menu of round icons (dashboards at the top; Mods, Settings and Claude
-  at the bottom), a short opening animation and pages that slide in; it stays still if your system is set
-  to reduce motion.
 - **Optional: ask Claude** (paid Claude plan or API credit needed). Claude reads the same data and
   answers questions like "why does it spin out of corners?" with tuning suggestions for race,
   street, offroad, trucking or towing.
@@ -54,7 +47,7 @@ for a browser). Claude connects through MCP (Model Context Protocol) using the s
 ![Stats dashboard: lap times, full-throttle power curve, track map coloured by speed, G-force, motion and driver assists](docs/screenshots/stats.png)
 
 **Mods: the HUD over the screen or in the game, other people's mods, a server**
-![Mods page: four cards across the top (Over the screen, In the game, Game mods, Server), the picked one's settings below](docs/screenshots/mods.png)
+![Mods page: a menu with Game mods, Over the screen, In the game and Server, each with its state; the picked one's settings beside it](docs/screenshots/mods.png)
 
 **MotorHub's HUD inside the game** (real game, Windows)
 ![MotorHub's HUD band at the bottom of the game: tires, fuel, lamps, speed and gear with the rev bar, lap times, damage icons, boost; the restyled minimap](docs/screenshots/ingame-hud.png)
